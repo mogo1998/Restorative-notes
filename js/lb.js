@@ -6,6 +6,8 @@ export const LB_KEY = "new-patient/letter-builder";
 export const NP_NAMES = { perio: "Periodontal", endo: "Endodontic", wear: "Tooth wear", pros: "Fixed prosthodontics", impl: "Implant", trauma: "Trauma", cd: "Complete denture", pd: "Partial denture", hypo: "Developmental", hnc: "Pre-cancer treatment" };
 
 
+import { SMART } from "./lb-smart.js";
+
 // Look of the Letter Builder inside the app: the app's colours and type, and none of the Letter
 // Builder's own page furniture that the app already provides (title bar, patient tabs, preview pane,
 // copy buttons; the note and letters appear in the app's Note text and Letter tabs).
@@ -54,7 +56,7 @@ window.__RLB={onChange:null,PRESETS:PRESETS,
 `;
 
 // Prepare the uploaded Letter Builder: remove online font requests, add the connector.
-export const HOOK_VERSION = 2;
+export const HOOK_VERSION = 3;
 const MARK = "\n/* ---------- Restorative Notes connector (added on import) ---------- */";
 export function prepareLB(html) {
   html = html.replace(/\r\n/g, "\n");
@@ -64,7 +66,7 @@ export function prepareLB(html) {
   html = html.replace(/<link[^>]+fonts\.(googleapis|gstatic)\.com[^>]*>\s*/g, "");
   const tail = "\n})();\n</script>"; const i = html.lastIndexOf(tail);
   if (i < 0) throw new Error("This version of the Letter Builder is not recognised (connector point not found).");
-  return html.slice(0, i) + HOOK + html.slice(i);
+  return html.slice(0, i) + HOOK + SMART + html.slice(i);
 }
 export async function sha256hex(u) { const h = await crypto.subtle.digest("SHA-256", u); return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, "0")).join(""); }
 export async function lbRow(bytes, fileName, lmd) {

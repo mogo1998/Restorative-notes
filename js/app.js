@@ -411,7 +411,7 @@ const MEKEY = "rlb-me-v1";
 function me() { try { return JSON.parse(localStorage.getItem(MEKEY) || "{}") || {}; } catch (e) { return {}; } }
 function clinName() { return (me().clinician || "").trim(); }
 $("#setClin").value = clinName();
-$("#setClin").addEventListener("change", () => { const m = me(); m.clinician = $("#setClin").value.trim(); try { localStorage.setItem(MEKEY, JSON.stringify(m)); } catch (e) {} });
+$("#setClin").addEventListener("change", () => { const m = me(); m.clinician = $("#setClin").value.trim(); try { localStorage.setItem(MEKEY, JSON.stringify(m)); } catch (e) {} try { if (NPR && NPR.setInfo) NPR.setInfo({ clinician: m.clinician }); } catch (e) {} });
 
 /* ---------- letter ---------- */
 // "Crown prep" -> "a crown preparation appointment"; "Implant review" stays "an implant review".
@@ -802,6 +802,7 @@ function npTidy(t) { return String(t || "").split("\n").filter(l => !NP_GAP.test
 function npOut() { try { return NPR ? NPR.outputs() : { notes: CUR && CUR.noteText || "", gdp: null }; } catch (e) { return { notes: CUR && CUR.noteText || "", gdp: null }; } }
 // Removing the src attribute alone leaves the old page (and the patient's details) loaded, so navigate it away.
 function npClose() { NPR = null; const f = $("#npFrame"); if (!f) return; f.onload = null; if (f.getAttribute("src")) { f.src = "about:blank"; f.removeAttribute("src"); } }
+function ageAt(dob, on) { if (!dob) return null; const b = new Date(dob), d = new Date(on || Date.now()); if (isNaN(b) || isNaN(d)) return null; let a = d.getFullYear() - b.getFullYear(); if (d.getMonth() < b.getMonth() || (d.getMonth() === b.getMonth() && d.getDate() < b.getDate())) a--; return a >= 0 && a < 130 ? a : null; }
 function openNP(n) {
   npClose(); if (!LB) { $("#npTodo").innerHTML = '<span class="s-gap">The new patient form is not on this iPad yet.</span> <span class="mute small">In Settings &gt; Templates tap Get templates from OneDrive and pick the templates .zip, or Restorative Scribe &gt; templates &gt; new-patient &gt; Restorative Letter Builder.html.</span>'; return; }
   const f = $("#npFrame");
@@ -812,6 +813,7 @@ function openNP(n) {
       if (n.state && n.state.lb) R.setState(n.state.lb);
       else R.start(n.np, { ptName: n.pt.name || "", date: n.apptDate || todayISO(), referrer: (n.ref || {}).name || "", practice: (n.ref || {}).practice || "" });
     } catch (e) { toast("Letter Builder could not start: " + e.message, 6000); return; }
+    try { if (R.setInfo) R.setInfo({ clinician: clinName(), age: ageAt(n.pt.dob, n.apptDate) }); } catch (_) { }
     NPR = R;
     R.onResize = h => { f.style.height = Math.max(600, h + 24) + "px"; };
     try { R.onResize(f.contentDocument.documentElement.scrollHeight); } catch (_) { }

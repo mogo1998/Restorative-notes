@@ -1,5 +1,10 @@
 Restorative Notes – what's new
 
+1.3.0 (15 December 2026)
+- New patient form, simpler: only the first sections are open, the rest show a one-line summary until tapped. Questions and options that don't fit the referral stay out of sight (tap "More questions" to see them); anything already answered always shows. "Add or remove sections" at the end replaces the long section list.
+- Your name comes from Settings; the form's own clinician, site and clinic code boxes are gone, and the clinic code is no longer written in the notes.
+- Suggestions to confirm (marked "Suggestion, please confirm", with "Why?" showing the rule and its source): advice that follows from your findings in the treatment plan (for example diet advice and OHI for a high sugar or acid intake, smoking cessation for a current smoker), and a periodontal stage, grade, extent and current status from the BSP 2019 flowchart. Nothing goes into the note until you tap it.
+
 1.2.1 (15 December 2026)
 - New patient visits now go to the laptop with Save to OneDrive, with their recordings. The laptop fills only what you left empty and writes the note and letter; back on the iPad, Use laptop note and Use laptop letter put them in Note text and Letter. Your new patient form itself is never changed by the laptop.
 
