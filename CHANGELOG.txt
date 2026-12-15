@@ -1,5 +1,8 @@
 Restorative Notes – what's new
 
+1.2.1 (15 December 2026)
+- New patient visits now go to the laptop with Save to OneDrive, with their recordings. The laptop fills only what you left empty and writes the note and letter; back on the iPad, Use laptop note and Use laptop letter put them in Note text and Letter. Your new patient form itself is never changed by the laptop.
+
 1.2.0 (15 December 2026)
 - New patient form now sits inside the app: same colours, type and dark mode, full height with no scroll box inside a scroll box, and none of its own title bar, patient tabs or copy buttons (the app's Note text and Letter tabs show its notes and letters).
 - New patient notes count their open [gaps] like the other templates; Copy note can leave those lines out. The letter to the patient now comes from the form's own patient letter.

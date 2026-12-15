@@ -151,10 +151,11 @@
       <div class="card" id="resCard" hidden>
         <h3>Laptop results <span class="mute" id="resMeta"></span></h3>
         <p class="mute">Suggestions from the laptop scribe. Nothing changes until you accept it. Anything you filled in yourself is never changed.</p>
-        <div class="row"><button class="b" id="btnAcceptAll">Accept all verified</button><button class="b" id="btnDismissAll">Dismiss the rest</button></div>
+        <div class="row" id="resBulk"><button class="b" id="btnAcceptAll">Accept all verified</button><button class="b" id="btnDismissAll">Dismiss the rest</button></div>
+        <div class="row" id="resNp" hidden><button class="b p" id="btnUseLapNote">Use laptop note</button></div>
         <div id="props"></div>
         <details class="more"><summary>Transcript</summary><div id="resTx" class="pre small"></div></details>
-        <details class="more"><summary>Laptop's note text</summary><div id="resNote" class="pre small"></div></details>
+        <details class="more" id="resNoteBox"><summary>Laptop's note text</summary><div id="resNote" class="pre small"></div></details>
       </div>
     </div>
   </div>

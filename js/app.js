@@ -507,7 +507,7 @@ async function pendingNotes() {
   for (const n of await S.allItems("note")) { if (n.kind2 === "np" && !SEND_NP) continue; const s = n.send || {}; if (!s.rev || s.sig !== await noteSig(n)) out.push(n); }
   return out.sort((a, b) => (a.created || 0) - (b.created || 0));
 }
-const SEND_NP = false; // the laptop does not process new patient (Letter Builder) visits yet; they go in the backup
+const SEND_NP = true; // laptop 1.2.0 accepts np:<preset> visits (state.lb is the Letter Builder state) and returns notesText/letterText
 async function renderSaveCount() {
   if (!S.isUnlocked()) { $("#saveCount").hidden = true; return; }
   const k = (await pendingNotes()).length; $("#saveCount").hidden = !k; $("#saveCount").textContent = k;
@@ -639,6 +639,9 @@ function renderResults() {
   $("#props").innerHTML = ps.length ? ps.map(p => '<div class="prop ' + (p.verified ? "ver" : "unv") + (p.done ? " done" : "") + '" data-key="' + esc(p.key) + '"><div class="mute small">' + esc(p.label) + (p.verified ? "" : " · not verified: quote not found in transcript") + "</div>" + (p.show ? "<div><b>" + esc(p.show) + "</b></div>" : "") + (p.q ? '<div class="q">“' + esc(p.q) + '”</div>' : "") +
     (p.done ? '<div class="mute small">' + (p.done === "acc" ? "Accepted" : "Dismissed") + "</div>" : '<div class="row mt"><button class="b small" data-k="acc">Accept</button><button class="b small" data-k="dis">Dismiss</button></div>') + "</div>").join("") : '<p class="mute">No suggestions beyond what is already in the note.</p>';
   $("#resTx").textContent = d.transcript || "(none)"; $("#resNote").textContent = d.notesText || "(none)";
+  // new patient: the laptop's Letter Builder writes notes and letter; offered as text, never applied to the form (its lb.S is ignored)
+  const np = CUR.kind2 === "np"; $("#resBulk").hidden = np; $("#resNp").hidden = !(np && d.notesText);
+  if (np) { $("#resNoteBox").open = true; if (!ps.length) $("#props").innerHTML = '<p class="mute">The laptop wrote the note from your form and the recording. Read it below; Use laptop note puts it in Note text (as hand-edited), and Use laptop letter is on the Letter tab.</p>'; }
 }
 function decide(p, how) {
   CUR.result.decided = CUR.result.decided || {}; CUR.result.decided[p.key] = how;
@@ -650,6 +653,7 @@ function decide(p, how) {
 async function saveResultDecisions() { CUR.result.reviewed = proposals().every(p => p.done); renderFill(); changed(); await flushSaveWithResult(); renderLaptop(); }
 async function flushSaveWithResult() { clearTimeout(saveTimer); dirty = false; await S.saveItem("note", strip(CUR), CUR.id); $("#saveState").textContent = "Saved " + new Date().toTimeString().slice(0, 5); clearTimeout(renderSaveCount.t); renderSaveCount.t = setTimeout(renderSaveCount, 1500); }
 $("#props").addEventListener("click", async e => { const b = e.target.closest("button[data-k]"); if (!b) return; const key = b.closest("[data-key]").dataset.key; const p = proposals().find(x => x.key === key); if (!p) return; decide(p, b.dataset.k); await saveResultDecisions(); });
+$("#btnUseLapNote").addEventListener("click", () => { const r = CUR && CUR.result && CUR.result.data; if (!r || !r.notesText) return; if (!confirm("Replace Note text with the laptop's note? The new patient form itself is not changed.")) return; CUR.noteText = r.notesText; CUR.noteHand = true; $("#noteText").value = r.notesText; syncNoteText(); renderNpTodo(); changed(); showPane("text"); });
 $("#btnAcceptAll").addEventListener("click", async () => { proposals().filter(p => !p.done && p.verified).forEach(p => decide(p, "acc")); await saveResultDecisions(); });
 $("#btnDismissAll").addEventListener("click", async () => { if (!confirm("Dismiss every suggestion not yet accepted?")) return; proposals().filter(p => !p.done).forEach(p => decide(p, "dis")); await saveResultDecisions(); });
 
