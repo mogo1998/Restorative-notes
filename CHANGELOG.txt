@@ -1,0 +1,10 @@
+Restorative Notes – what's new
+
+1.0.0 (15 December 2026) – first test version
+- Fill-in form for every treatment template: tap options, type or dictate gaps, include or leave out optional parts.
+- Tap any line of template wording in the preview to change it or leave it out. Extra lines for anything else.
+- Note text and a plain-English letter (abbreviations spelt out and checked).
+- Patients and notes kept on the iPad, encrypted with your passphrase; auto-lock.
+- Audio recording on the iPad (encrypted), sent with the note to the laptop scribe.
+- Send to laptop and get laptop results through OneDrive in the Files app; review laptop suggestions one by one.
+- Backup file; templates from OneDrive; works offline; updates when you tap Update now.

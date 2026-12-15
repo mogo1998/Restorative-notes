@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Privacy lock: this page may only talk to itself and, if automatic Microsoft 365 sync is set up, to Microsoft sign-in and OneDrive. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.svc.ms; frame-src https://login.microsoftonline.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Rest. Notes">
+<meta name="theme-color" content="#14213d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<title>Restorative Notes</title>
+</head>
+<body>
+<header>
+  <h1>Restorative Notes</h1>
+  <span class="chip" id="chipVer"></span>
+  <span class="chip" id="chipNet"></span>
+  <span class="chip" id="chipSync" hidden></span>
+  <span class="grow"></span>
+  <button class="b small hdr" id="btnLock">Lock</button>
+</header>
+<div class="banner" id="testBanner">Test version: for trying out with made-up patients only.</div>
+<div class="banner upd" id="updBanner" hidden><span id="updText">A new version is ready.</span> <button class="b p small" id="btnUpdate">Update now</button></div>
+<nav id="nav">
+  <button data-t="new" class="on">New note</button>
+  <button data-t="note">Note</button>
+  <button data-t="records">Records</button>
+  <button data-t="settings">Settings</button>
+</nav>
+<main>
+<!-- ================= NEW NOTE ================= -->
+<section class="tab on" id="t-new">
+  <div class="card">
+    <h2>Patient</h2>
+    <div class="form">
+      <label for="ptName">Name</label><input id="ptName" type="text" autocomplete="off" autocapitalize="words">
+      <label for="ptHosp">Hospital number</label><input id="ptHosp" type="text" autocomplete="off" inputmode="text">
+      <label for="ptDob">Date of birth</label><input id="ptDob" type="date">
+      <label for="apDate">Appointment date</label><input id="apDate" type="date">
+    </div>
+    <div id="ptMatch" class="mute"></div>
+    <details class="more"><summary>Referrer (for letters, optional)</summary>
+      <div class="form">
+        <label for="refName">Referrer name</label><input id="refName" type="text" autocomplete="off">
+        <label for="refPrac">Practice</label><input id="refPrac" type="text" autocomplete="off">
+      </div>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Appointment type</h2>
+    <input id="tplSearch" type="search" placeholder="Search templates" autocomplete="off">
+    <div id="tplList"></div>
+  </div>
+  <div class="card" id="draftsCard" hidden>
+    <h2>Carry on with</h2>
+    <div id="drafts"></div>
+  </div>
+</section>
+
+<!-- ================= NOTE ================= -->
+<section class="tab" id="t-note">
+  <div id="noNote" class="card"><p class="mute">No note open. Start one in <b>New note</b>, or open one from <b>Records</b>.</p></div>
+  <div id="noteArea" hidden>
+    <div class="notehead">
+      <div><b id="noteTitle"></b><div class="mute" id="noteSub"></div></div>
+      <div class="row">
+        <span id="recBox"></span>
+        <span class="mute" id="saveState"></span>
+      </div>
+    </div>
+    <div class="seg" id="seg">
+      <button data-p="fill" class="on">Fill in</button>
+      <button data-p="text">Note text</button>
+      <button data-p="letter">Letter</button>
+      <button data-p="laptop">Laptop <span id="lapBadge" class="badge" hidden></span></button>
+    </div>
+
+    <div class="pane on" id="p-fill">
+      <div class="fillgrid">
+        <div>
+          <div id="todo" class="mute"></div>
+          <div id="slots"></div>
+          <div class="card">
+            <h3>Extra lines</h3>
+            <p class="mute">Anything the template does not cover: further changes, reasons for decisions, the patient's views. Use the iPad keyboard microphone to dictate if you prefer.</p>
+            <div id="extras"></div>
+            <button class="b" id="btnAddX">+ Add a line</button>
+          </div>
+          <div class="card">
+            <h3>Rough notes (not in the note)</h3>
+            <p class="mute">A scratch pad for this visit. Sent to the laptop with the recording; not copied into the note.</p>
+            <textarea id="freeNotes" rows="4"></textarea>
+          </div>
+        </div>
+        <div class="previewcol">
+          <div class="card sticky">
+            <div class="row between"><h3>Note preview</h3><span class="legend mute"><span class="s-gap">to do</span> <span class="s-man">yours</span> <span class="s-ai">laptop</span></span></div>
+            <p class="mute small">Tap an orange item to fill it. Tap a line of template wording to change it or leave it out.</p>
+            <div id="preview" class="pre"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="p-text">
+      <div class="card">
+        <div class="row between"><h3>Note text</h3><div class="row"><button class="b" id="btnRebuild">Rebuild from form</button><button class="b p" id="btnCopyNote">Copy note</button></div></div>
+        <p class="mute" id="handMsg">This follows the form. You can edit it here; after that, form changes no longer overwrite it unless you press Rebuild.</p>
+        <textarea id="noteText" rows="24"></textarea>
+      </div>
+    </div>
+
+    <div class="pane" id="p-letter">
+      <div class="card">
+        <div class="row between"><h3>Letter</h3>
+          <div class="row"><label class="inl"><input type="radio" name="lto" value="ref" checked> To referrer</label><label class="inl"><input type="radio" name="lto" value="pt"> To patient</label></div></div>
+        <div class="row mt mb"><button class="b" id="btnLetter">Build letter from note</button><button class="b" id="btnLapLetter" hidden>Use laptop letter</button><button class="b p" id="btnCopyLetter">Copy letter</button></div>
+        <div id="abbrMsg"></div>
+        <textarea id="letterText" rows="22"></textarea>
+      </div>
+    </div>
+
+    <div class="pane" id="p-laptop">
+      <div class="card">
+        <h3>Recording</h3>
+        <p class="mute">Records on this iPad only (encrypted). Nothing is transcribed here: the recording goes to the laptop scribe with this note. Make sure the patient has agreed to being recorded. Keep the app open and the screen on while recording.</p>
+        <div class="row" id="recCtl"></div>
+        <div id="clips"></div>
+      </div>
+      <div class="card">
+        <h3>Send to laptop</h3>
+        <p class="mute" id="sendState"></p>
+        <div class="row"><button class="b p" id="btnSend">Send to laptop</button><button class="b" id="btnImport">Get laptop results</button></div>
+        <p class="mute small">Send: the share sheet opens; choose <b>Save to Files</b> &gt; OneDrive &gt; Restorative Scribe &gt; inbox. Results: pick the file from Restorative Scribe &gt; results.</p>
+      </div>
+      <div class="card" id="resCard" hidden>
+        <h3>Laptop results <span class="mute" id="resMeta"></span></h3>
+        <p class="mute">Suggestions from the laptop scribe. Nothing changes until you accept it. Anything you filled in yourself is never changed.</p>
+        <div class="row"><button class="b" id="btnAcceptAll">Accept all verified</button><button class="b" id="btnDismissAll">Dismiss the rest</button></div>
+        <div id="props"></div>
+        <details class="more"><summary>Transcript</summary><div id="resTx" class="pre small"></div></details>
+        <details class="more"><summary>Laptop's note text</summary><div id="resNote" class="pre small"></div></details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= RECORDS ================= -->
+<section class="tab" id="t-records">
+  <div class="card">
+    <div class="row between"><h2>Patients</h2><input id="recSearch" type="search" placeholder="Search name or hospital number" autocomplete="off"></div>
+    <div id="ptList"></div>
+  </div>
+  <div class="card" id="entCard" hidden>
+    <h2 id="entTitle">Notes</h2>
+    <div id="entList"></div>
+  </div>
+</section>
+
+<!-- ================= SETTINGS ================= -->
+<section class="tab" id="t-settings">
+  <div class="card">
+    <h2>Getting notes to the laptop (OneDrive via the Files app)</h2>
+    <p>Your NHSmail OneDrive is reached through the iPad <b>Files</b> app. Create a folder <b>Restorative Scribe</b> in OneDrive with subfolders <b>inbox</b>, <b>results</b>, <b>templates</b> and <b>backups</b> (the laptop app can create them for you).</p>
+    <div class="row"><button class="b" id="btnTestSave">1. Test saving to OneDrive</button><button class="b" id="btnTestOpen">2. Test opening from OneDrive</button></div>
+    <p class="mute small">Both tests use a small file with no patient information. If either is blocked, NHSmail's protection of the OneDrive app is stopping it; do not switch to iCloud or AirDrop for patient files.</p>
+    <div id="testMsg"></div>
+    <label class="inl mt"><input type="checkbox" id="setEncSend"> Also encrypt files I send (the laptop then needs the same passphrase)</label>
+    <div class="row"><button class="b small" id="btnKeyInfo">Save key file for the laptop</button></div>
+  </div>
+  <div class="card">
+    <h2>Backup</h2>
+    <p class="mute" id="bkState"></p>
+    <div class="row"><button class="b p" id="btnBackup">Make backup file</button><button class="b" id="btnRestore">Restore from backup file</button></div>
+    <p class="mute small">One encrypted file holding every patient and note (recordings are not included). Save it to OneDrive &gt; Restorative Scribe &gt; backups. It can only be opened with your passphrase.</p>
+  </div>
+  <div class="card">
+    <h2>Templates</h2>
+    <p id="tplState" class="mute"></p>
+    <div class="row"><button class="b" id="btnTplImport">Get templates from OneDrive</button><button class="b" id="btnTplClear">Go back to built-in templates</button></div>
+    <p class="mute small">Pick <b>manifest.json</b> and the <b>.txt</b> files from Restorative Scribe &gt; templates (select all). Imported templates replace built-in ones with the same name. Notes already started keep the wording they were started with.</p>
+  </div>
+  <div class="card">
+    <h2>App</h2>
+    <p id="appState" class="mute"></p>
+    <div class="row"><button class="b" id="btnCheckUpd">Check for updates</button><button class="b" id="btnNews">What's new</button></div>
+    <div id="news" class="pre small" hidden></div>
+  </div>
+  <div class="card">
+    <h2>Security</h2>
+    <div class="form">
+      <label for="setLock">Lock after (minutes idle)</label><input id="setLock" type="number" min="1" max="60" value="5">
+    </div>
+    <p class="mute small">Records are encrypted on this iPad with your passphrase (AES-256). If you forget the passphrase, the records cannot be recovered except from a backup file and its passphrase.</p>
+    <div class="row"><button class="b r" id="btnErase">Erase everything on this iPad</button></div>
+  </div>
+  <div class="card">
+    <h2>Automatic Microsoft 365 sync (needs an approved app registration)</h2>
+    <p class="mute">Only if NHSmail approves an app registration for this app. Until then, use the Files app route above.</p>
+    <div class="form">
+      <label for="setClient">Application (client) ID</label><input id="setClient" type="text" autocomplete="off" placeholder="from the app registration">
+      <label for="setTenant">Tenant</label><input id="setTenant" type="text" autocomplete="off" placeholder="organizations">
+      <label>Redirect URI to register</label><code id="redirUri"></code>
+    </div>
+    <div class="row"><button class="b" id="btnSaveM365">Save</button><button class="b" id="btnSignIn">Sign in</button><button class="b" id="btnSignOut">Sign out</button><button class="b p" id="btnSync">Sync now</button></div>
+    <p id="m365State" class="mute"></p>
+  </div>
+</section>
+</main>
+
+<div id="lockScreen">
+  <div class="lockbox">
+    <h2 id="lockTitle">Unlock</h2>
+    <p class="mute" id="lockHelp"></p>
+    <input id="pass1" type="password" placeholder="Passphrase" autocomplete="current-password">
+    <input id="pass2" type="password" placeholder="Repeat passphrase" autocomplete="new-password" hidden>
+    <button class="b p" id="btnUnlock">Unlock</button>
+    <div id="lockMsg" class="err"></div>
+  </div>
+</div>
+
+<dialog id="lineDlg">
+  <h3>Change template wording</h3>
+  <p class="mute small" id="lineOrig"></p>
+  <textarea id="lineText" rows="3"></textarea>
+  <div class="row mt"><button class="b p" id="lineOk">Use this wording</button><button class="b" id="lineOut">Leave this line out</button><button class="b" id="lineReset">Template wording</button><button class="b" id="lineCancel">Cancel</button></div>
+</dialog>
+<input type="file" id="filePick" multiple hidden>
+<div id="toast" hidden></div>
+<script src="vendor/msal-browser.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
