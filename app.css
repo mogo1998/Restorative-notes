@@ -132,7 +132,7 @@ table.t{border-collapse:collapse;width:100%}table.t td{border-bottom:1px solid v
 .ptsug .b{text-align:left;display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-weight:400}
 
 /* new patient Letter Builder */
-#npFrame{width:100%;height:82vh;border:1px solid var(--line);border-radius:var(--r);background:#fff}
+#npFrame{width:100%;height:900px;border:0;display:block;background:transparent}
 
 /* lock screen, dialogs, toast */
 #lockScreen{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}

@@ -95,7 +95,7 @@ function renderText(d, nodes, html, fin, tidy) {
       // val false = "leave this line out"; tidy = drop lines whose gaps were never filled
       if (s.val === false || (tidy && !nodeResolved(d, n))) { o += "\u0001"; return; }
       if (nodeResolved(d, n)) o += html ? '<span class="' + cls + '" data-sid="' + n.id + '">' + esc(s.val) + "</span>" : s.val;
-      else o += html ? '<span class="s-gap" data-sid="' + n.id + '">' + esc(n.raw) + "</span>" : n.raw;
+      else o += html ? '<span class="s-gap" data-sid="' + n.id + '">' + esc(pretty(n.raw)) + "</span>" : n.raw;
       return;
     }
     if (s.val === false || (fin && s.val === null && emptyGapInside(d, n)) || (tidy && s.val === null)) { o += "\u0000"; return; }
@@ -104,6 +104,12 @@ function renderText(d, nodes, html, fin, tidy) {
     else o += html ? '<span class="s-gap" data-sid="' + n.id + '">[</span>' + inner + '<span class="s-gap" data-sid="' + n.id + '">]</span>' : "[" + inner + "]";
   });
   return o;
+}
+
+// Display only (form and preview): "[INS site, system]" shows as "[site, system]", a bare "[INS]" as "[…]",
+// and a free-text option "/ INS other]" as "/ other…]". Plain note text for the laptop keeps the raw markers.
+export function pretty(t) {
+  return String(t || "").replace(/\[INS\]/g, "[…]").replace(/\[INS\s+/g, "[").replace(/ \/ INS\s*([^\]\/]*)/g, (m, w) => " / " + (w.trim() || "other") + "…");
 }
 
 // Place extra lines at the end of the section they belong to.

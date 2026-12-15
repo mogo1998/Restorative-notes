@@ -1,5 +1,13 @@
 Restorative Notes – what's new
 
+1.2.0 (15 December 2026)
+- New patient form now sits inside the app: same colours, type and dark mode, full height with no scroll box inside a scroll box, and none of its own title bar, patient tabs or copy buttons (the app's Note text and Letter tabs show its notes and letters).
+- New patient notes count their open [gaps] like the other templates; Copy note can leave those lines out. The letter to the patient now comes from the form's own patient letter.
+- Your name: set once in Settings and used at the end of letters and by the new patient form.
+- Letters: appointment named in full ("a crown preparation appointment"), and a reminder if the referrer's name or your name is missing.
+- Open items show as [site] rather than [INS site] in the form and preview (the saved note text is unchanged).
+- Clearer wording: Save to OneDrive (top of every screen) is the one hand-over button and includes a backup; templates can be picked as one zip.
+
 1.1.2 (15 December 2026)
 - File picker no longer filters by file type: iOS greyed out .zip and backup files.
 

@@ -3,7 +3,7 @@ import * as S from "./store.js";
 import * as A from "./audio.js";
 import * as Y from "./sync.js";
 import { readZip, readZipAny } from "./zip.js";
-import { LB_KEY, NP_NAMES, lbRow } from "./lb.js";
+import { LB_KEY, NP_NAMES, lbRow, HOOK_VERSION, refreshRow } from "./lb.js";
 import { TEMPLATES, TPL_VERSION } from "./templates.js";
 import { APP_VERSION } from "./version.js";
 
@@ -31,7 +31,8 @@ let IMPORTED = [], LB = null;
 // Lines left open are dropped when copying; extra lines and the recording carry the rest. The laptop
 // writes the note from the recording under the same headings (key prefix "Free:").
 const FREE = { key: "Free:Consultation", group: "No template", name: "Free consultation (no template)", text: "RFA: [INS reason for attendance]\n\nPCO: [INS]\n\nMH: [No change / INS]\n\nO/E: [INS findings]\n\nDiscussed with patient: [INS options, risks, benefits, patient's views and decision]\n\nTreatment today: [Nil / INS]\n\nNV: [INS]" };
-async function loadImported() { let all = []; try { all = await S.getAll("tpl"); } catch (_) { } IMPORTED = all.filter(t => t.kind !== "lb"); LB = all.find(t => t.kind === "lb") || null; }
+async function loadImported() { let all = []; try { all = await S.getAll("tpl"); } catch (_) { } IMPORTED = all.filter(t => t.kind !== "lb"); LB = all.find(t => t.kind === "lb") || null;
+  if (LB && LB.hook !== HOOK_VERSION) { try { LB = await refreshRow(LB); await S.put("tpl", LB); } catch (e) { console.warn("Letter Builder refresh", e); } } }
 function allTemplates() {
   const map = new Map(); TEMPLATES.forEach(t => map.set(t.key, Object.assign({ src: "built-in" }, t)));
   IMPORTED.forEach(t => map.set(t.key, { key: t.key, group: t.group, name: t.title, text: t.text, src: "OneDrive" }));
@@ -217,7 +218,7 @@ function ctlHTML(n, s, enabled) {
 function slotCls(n, s, enabled) { return !enabled ? "off" : s.src === "ai" ? "ai" : (s.src === "man" || s.src === "link") ? "man" : s.val === false ? "" : (n.t === "opt" ? (s.val === null ? "todo" : "") : (E.nodeResolved(DOC, n) ? "" : "todo")); }
 function slotHTML({ n, enabled, depth }) {
   const s = DOC.st[n.id];
-  return '<div class="slot ' + slotCls(n, s, enabled) + (depth ? " d" + Math.min(depth, 3) : "") + '" data-id="' + n.id + '"><div class="ctx">' + esc(n.t === "opt" ? "Optional: " + n.ctx : n.ctx || "") + "</div>" + ctlHTML(n, s, enabled) + "</div>";
+  return '<div class="slot ' + slotCls(n, s, enabled) + (depth ? " d" + Math.min(depth, 3) : "") + '" data-id="' + n.id + '"><div class="ctx">' + esc(E.pretty(n.t === "opt" ? "Optional: " + n.ctx : n.ctx || "")) + "</div>" + ctlHTML(n, s, enabled) + "</div>";
 }
 function renderFill() {
   if (!DOC) return;
@@ -387,8 +388,9 @@ async function copyText(t, what) {
 }
 // Copying: if the note still follows the form and items are open, offer the walk-through or a tidy
 // copy that leaves out the lines with open items (listed, so nothing disappears unseen).
-function finishAsk(what, onTidy) {
-  const lines = E.leftOut(DOC), u = walkList().length;
+function finishAsk(what, onTidy, npLines) {
+  const lines = npLines || E.leftOut(DOC), u = npLines ? npLines.length : walkList().length;
+  $("#finWalk").hidden = !!npLines;
   $("#finMsg").textContent = u + " item" + (u === 1 ? " is" : "s are") + " still open in this note.";
   $("#finList").innerHTML = lines.length ? "<p class=\"mute small\">Copying without them leaves out these lines:</p><ul>" + lines.slice(0, 15).map(l => "<li>" + esc(l) + "</li>").join("") + (lines.length > 15 ? "<li>… and " + (lines.length - 15) + " more</li>" : "") + "</ul>" : "";
   $("#finTidy").textContent = "Copy " + what + " without them";
@@ -396,17 +398,32 @@ function finishAsk(what, onTidy) {
   $("#finWalk").onclick = () => { $("#finDlg").close(); openWalk(); };
   $("#finDlg").showModal();
 }
-function tidyNote() { return DOC ? E.finalText(DOC, false, true, true) : (CUR.noteText || ""); }
+function tidyNote() { return DOC ? E.finalText(DOC, false, true, true) : npTidy(CUR.noteText || ""); }
 $("#btnCopyNote").addEventListener("click", () => {
   syncNoteText();
   if (CUR && !CUR.noteHand && walkList().length) return finishAsk("the note", () => copyText(tidyNote(), "note"));
+  if (CUR && CUR.kind2 === "np" && npOpenLines($("#noteText").value).length) return finishAsk("the note", () => copyText(npTidy($("#noteText").value), "note"), npOpenLines($("#noteText").value));
   copyText($("#noteText").value, "note");
 });
 
+/* ---------- your name: one setting shared with the Letter Builder (its own profile key on this origin) ---------- */
+const MEKEY = "rlb-me-v1";
+function me() { try { return JSON.parse(localStorage.getItem(MEKEY) || "{}") || {}; } catch (e) { return {}; } }
+function clinName() { return (me().clinician || "").trim(); }
+$("#setClin").value = clinName();
+$("#setClin").addEventListener("change", () => { const m = me(); m.clinician = $("#setClin").value.trim(); try { localStorage.setItem(MEKEY, JSON.stringify(m)); } catch (e) {} });
+
 /* ---------- letter ---------- */
+// "Crown prep" -> "a crown preparation appointment"; "Implant review" stays "an implant review".
+function apptPhrase(name) {
+  let t = E.expandAbbr(String(name || "").replace(/\bprep\b/gi, "preparation").replace(/\bimp(s)?\b/gi, "impression$1")).trim();
+  t = t.split(" ").map(w => /^[A-Z0-9]{2,}$/.test(w) ? w : w.toLowerCase()).join(" ");
+  if (!/(appointment|review|consultation|assessment|visit)$/i.test(t)) t += " appointment";
+  return (/^[aeiou]/i.test(t) ? "an " : "a ") + t;
+}
 function letterFromNote() {
   const n = CUR, p = n.pt, toPt = n.letterTo === "pt";
-  if (n.kind2 === "np" && !toPt) { const g = npOut().gdp; if (g) return g; }
+  if (n.kind2 === "np") { const o = npOut(), g = toPt ? o.pt : o.gdp; if (g) return npTidy(g); } // the Letter Builder writes its own prose; abbreviations left in it are listed by the check below
   // open gaps never reach a letter: form-following notes use the tidy text, hand-edited ones lose lines with [INS ...]
   let lines = (n.noteHand ? (n.noteText || "").split("\n").filter(l => !/\[INS\b/.test(l)).join("\n") : tidyNote()).split("\n");
   const cut = lines.findIndex(l => /^Batch numbers\b/.test(l.trim())); if (cut >= 0) lines = lines.slice(0, cut);
@@ -415,11 +432,16 @@ function letterFromNote() {
   const body = E.expandAbbr(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim());
   const greet = toPt ? "Dear " + (p.name || "[patient]") + "," : "Dear " + ((n.ref || {}).name || "[referrer]") + ",";
   const re = "Re: " + [p.name, p.dob ? "DOB " + fmtDate(p.dob) : "", p.hosp ? "Hospital no. " + p.hosp : ""].filter(Boolean).join(", ");
-  const appt = E.expandAbbr(n.tplName).toLowerCase();
-  return greet + "\n\n" + re + "\n\nI saw " + (toPt ? "you" : (p.name || "[patient]")) + " on " + fmtDate(n.apptDate) + " for " + appt + ".\n\n[Summary – edit the points below into sentences]\n\n" + body + "\n\n" + (nv ? E.expandAbbr(nv.trim().replace(/^NV:?\s*/, "Next visit: ")) + "\n\n" : "") + "Yours sincerely,\n\n[clinician]";
+  const appt = n.tplKey === FREE.key ? "a consultation" : apptPhrase(n.tplName);
+  return greet + "\n\n" + re + "\n\nI saw " + (toPt ? "you" : (p.name || "[patient]")) + " on " + fmtDate(n.apptDate) + " for " + appt + ".\n\n[Summary – edit the points below into sentences]\n\n" + body + "\n\n" + (nv ? E.expandAbbr(nv.trim().replace(/^NV:?\s*/, "Next visit: ")) + "\n\n" : "") + "Yours sincerely,\n\n" + (clinName() || "[your name: set it in Settings]");
 }
 function checkAbbr() { const t = $("#letterText").value.replace(/^Re:.*$/m, ""); const ab = E.abbrFound(t); $("#abbrMsg").innerHTML = ab.length ? '<p class="s-gap">Abbreviations to spell out: ' + esc(ab.join(", ")) + "</p>" : (t.trim() ? '<p class="okt">No abbreviations found.</p>' : ""); return ab; }
-$("#btnLetter").addEventListener("click", () => { if (!CUR) return; syncNoteText(); if ($("#letterText").value.trim() && !confirm("Replace the current letter?")) return; $("#letterText").value = letterFromNote(); CUR.letter = $("#letterText").value; checkAbbr(); const u = walkList().length; if (u) toast(u + " item" + (u > 1 ? "s are" : " is") + " still open in the note. Lines with open items were left out of the letter.", 6000); changed(); });
+$("#btnLetter").addEventListener("click", () => { if (!CUR) return; syncNoteText(); if ($("#letterText").value.trim() && !confirm("Replace the current letter?")) return; $("#letterText").value = letterFromNote(); CUR.letter = $("#letterText").value; checkAbbr();
+  const miss = []; if (CUR.letterTo !== "pt" && CUR.kind2 !== "np" && !(CUR.ref || {}).name) miss.push("the referrer's name (Patient details)"); if (CUR.kind2 !== "np" && !clinName()) miss.push("your name (Settings)");
+  const u = CUR.kind2 === "np" ? 0 : walkList().length; const msg = [];
+  if (u) msg.push(u + " item" + (u > 1 ? "s are" : " is") + " still open in the note; lines with open items were left out of the letter.");
+  if (miss.length) msg.push("Add " + miss.join(" and ") + " to complete the letter.");
+  if (msg.length) toast(msg.join(" "), 7000); changed(); });
 $("#letterText").addEventListener("input", () => { if (!CUR) return; CUR.letter = $("#letterText").value; changed(); clearTimeout(checkAbbr.t); checkAbbr.t = setTimeout(checkAbbr, 500); });
 $$('input[name="lto"]').forEach(r => r.addEventListener("change", () => { if (CUR) { CUR.letterTo = r.value; changed(); } }));
 $("#btnCopyLetter").addEventListener("click", () => { const ab = checkAbbr(); if (ab.length && !confirm("The letter still contains abbreviations: " + ab.join(", ") + ". Copy anyway?")) return; copyText($("#letterText").value, "letter"); });
@@ -524,7 +546,7 @@ async function saveAll() {
   for (const [n, name] of done) { const f = await S.loadItem(n.id); f.send = Object.assign({}, f.send, { rev: n.send.wantedRev, wantedRev: n.send.wantedRev, file: name, sentAt: Date.now() }); f.send.sig = await noteSig(f); await S.saveItem("note", strip(f), f.id); if (CUR && CUR.id === f.id) CUR.send = f.send; }
   SET.lastBackup = Date.now(); saveSet(); renderSettings(); if (CUR) renderLaptop(); renderSaveCount();
 }
-$("#btnSend").addEventListener("click", saveAll);
+$("#btnSend")?.addEventListener("click", saveAll);
 $("#btnSaveAll").addEventListener("click", saveAll);
 $("#btnGetAll").addEventListener("click", () => pick("any", ""));
 function renderLapBadge() { const r = CUR && CUR.result; const pend = r && !r.reviewed ? proposals().filter(p => !p.done).length : 0; $("#lapBadge").hidden = !pend; $("#lapBadge").textContent = pend; }
@@ -600,7 +622,7 @@ function proposals() {
   Object.keys(st).forEach(id => {
     const rs = st[id], node = E.findNode(DOC, id), ls = DOC.st[id]; if (!node || !ls || rs.src !== "ai" || ls.src === "man") return;
     if (JSON.stringify(ls.val) === JSON.stringify(rs.val)) return;
-    const label = node.t === "line" ? "Template line “" + node.ctx + "”" : node.t === "opt" ? "Optional: " + node.ctx : (node.ctx || node.label);
+    const label = E.pretty(node.t === "line" ? "Template line “" + node.ctx + "”" : node.t === "opt" ? "Optional: " + node.ctx : (node.ctx || node.label));
     const val = node.t === "opt" ? (rs.val ? "include" : "leave out") : rs.val === false ? "leave out" : rs.val;
     out.push({ key: "s:" + id, kind: "slot", id, v: rs.val, q: rs.q || "", label, show: val, verified: true });
   });
@@ -768,10 +790,16 @@ $("#finCancel").addEventListener("click", () => $("#finDlg").close());
 // The frame is served by the service worker from the copy imported from OneDrive. Its state is kept in
 // the note's encrypted record (note.state.lb); its own notes and referrer letter feed Note text / Letter.
 let NPR = null;
+// New patient: the Letter Builder marks anything still to record as [like this]. Those lines count as
+// open items, and the tidy copy leaves them out, the same as for the treatment templates.
+const NP_GAP = /\[[^\]\n]{1,80}\]/;
+function npOpenLines(t) { return String(t || "").split("\n").map(l => l.trim()).filter(l => NP_GAP.test(l)); }
+function npTidy(t) { return String(t || "").split("\n").filter(l => !NP_GAP.test(l)).join("\n").replace(/\n{3,}/g, "\n\n").trim(); }
 function npOut() { try { return NPR ? NPR.outputs() : { notes: CUR && CUR.noteText || "", gdp: null }; } catch (e) { return { notes: CUR && CUR.noteText || "", gdp: null }; } }
-function npClose() { NPR = null; const f = $("#npFrame"); if (f && f.getAttribute("src")) f.removeAttribute("src"); if (f) f.onload = null; }
+// Removing the src attribute alone leaves the old page (and the patient's details) loaded, so navigate it away.
+function npClose() { NPR = null; const f = $("#npFrame"); if (!f) return; f.onload = null; if (f.getAttribute("src")) { f.src = "about:blank"; f.removeAttribute("src"); } }
 function openNP(n) {
-  npClose(); if (!LB) { $("#npWrap").querySelector("p").textContent = "The Letter Builder is not on this iPad. Tap Get results and pick Restorative Scribe > templates > new-patient > Restorative Letter Builder.html."; return; }
+  npClose(); if (!LB) { $("#npTodo").innerHTML = '<span class="s-gap">The new patient form is not on this iPad yet.</span> <span class="mute small">In Settings &gt; Templates tap Get templates from OneDrive and pick the templates .zip, or Restorative Scribe &gt; templates &gt; new-patient &gt; Restorative Letter Builder.html.</span>'; return; }
   const f = $("#npFrame");
   f.onload = () => {
     let R = null; try { R = f.contentWindow.__RLB; } catch (_) { }
@@ -781,8 +809,17 @@ function openNP(n) {
       else R.start(n.np, { ptName: n.pt.name || "", date: n.apptDate || todayISO(), referrer: (n.ref || {}).name || "", practice: (n.ref || {}).practice || "" });
     } catch (e) { toast("Letter Builder could not start: " + e.message, 6000); return; }
     NPR = R;
-    R.onChange = () => { if (!CUR || CUR.id !== n.id) return; CUR.state = { lb: R.getState() }; if (!CUR.noteHand) CUR.noteText = npOut().notes || ""; changed(); };
+    R.onResize = h => { f.style.height = Math.max(600, h + 24) + "px"; };
+    try { R.onResize(f.contentDocument.documentElement.scrollHeight); } catch (_) { }
+    R.onChange = () => { if (!CUR || CUR.id !== n.id) return; CUR.state = { lb: R.getState() }; if (!CUR.noteHand) CUR.noteText = npOut().notes || ""; changed(); renderNpTodo(); };
     if (!(n.state && n.state.lb)) R.onChange();
   };
   f.src = "lb/frame.html?v=" + LB.sha.slice(0, 12);
+}
+
+function renderNpTodo() {
+  if (!CUR || CUR.kind2 !== "np") return;
+  const u = npOpenLines(CUR.noteHand ? CUR.noteText : npOut().notes).length;
+  const t = u ? '<span class="s-gap">' + u + " line" + (u > 1 ? "s" : "") + " still have [gaps]</span> <span class=\"mute small\">Shown in orange in the Letter Builder. Lines left open are not copied.</span>" : '<span class="okt">No gaps left. Please still read the whole note.</span>';
+  $("#npTodo").innerHTML = t; $("#todo2").innerHTML = CUR.noteHand ? "" : t;
 }

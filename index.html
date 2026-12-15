@@ -87,7 +87,7 @@
 
     <div class="pane on" id="p-fill">
       <div id="npWrap" hidden>
-        <p class="mute small">New patient assessment in your Letter Builder. Everything you enter is saved in this note's encrypted record on the iPad. The Note text and Letter tabs use the Letter Builder's own notes and referrer letter.</p>
+        <div id="npTodo" class="mb"></div>
         <iframe id="npFrame" title="New patient Letter Builder"></iframe>
       </div>
       <div class="fillgrid">
@@ -143,10 +143,10 @@
         <div id="clips"></div>
       </div>
       <div class="card">
-        <h3>Send to laptop</h3>
+        <h3>Laptop hand-over</h3>
         <p class="mute" id="sendState"></p>
-        <div class="row"><button class="b p" id="btnSend">Save to OneDrive</button><button class="b" id="btnImport">Get results</button></div>
-        <p class="mute small"><b>Save to OneDrive</b> (also at the top of every screen) saves every note that changed since it was last saved, with its recordings, plus an encrypted backup, in one go. In the share sheet choose <b>Save to Files</b>, check the folder is OneDrive &gt; Restorative Scribe &gt; inbox, and tap Save. <b>Get results</b>: open Restorative Scribe &gt; results, tap Select, choose the files and tap Open.</p>
+        <div class="row"><button class="b" id="btnImport">Get results</button></div>
+        <p class="mute small"><b>Save to OneDrive</b> at the top of every screen saves every note that changed since it was last saved, with its recordings, plus an encrypted backup, in one go. In the share sheet choose <b>Save to Files</b>, check the folder is OneDrive &gt; Restorative Scribe &gt; inbox, and tap Save. <b>Get results</b>: open Restorative Scribe &gt; results, tap Select, choose the files and tap Open.</p>
       </div>
       <div class="card" id="resCard" hidden>
         <h3>Laptop results <span class="mute" id="resMeta"></span></h3>
@@ -184,16 +184,21 @@
     <div class="row"><button class="b small" id="btnKeyInfo">Save key file for the laptop</button></div>
   </div>
   <div class="card">
+    <h2>Your details</h2>
+    <div class="form"><label for="setClin">Your name, for the end of letters</label><input id="setClin" type="text" autocomplete="name" placeholder="e.g. Dr A Smith"></div>
+    <p class="mute small">Kept on this iPad only, and shared with the new patient form, so you set it once. It is not patient information.</p>
+  </div>
+  <div class="card">
     <h2>Backup</h2>
     <p class="mute" id="bkState"></p>
     <div class="row"><button class="b p" id="btnBackup">Make backup file</button><button class="b" id="btnRestore">Restore from backup file</button></div>
-    <p class="mute small">One encrypted file holding every patient and note (recordings are not included). Save it to OneDrive &gt; Restorative Scribe &gt; backups. It can only be opened with your passphrase.</p>
+    <p class="mute small">Every <b>Save to OneDrive</b> already includes an up-to-date encrypted backup, so you only need this button for an extra copy. The file holds every patient and note (recordings are not included) and can only be opened with your passphrase.</p>
   </div>
   <div class="card">
     <h2>Templates</h2>
     <p id="tplState" class="mute"></p>
     <div class="row"><button class="b" id="btnTplImport">Get templates from OneDrive</button><button class="b" id="btnTplClear">Go back to built-in templates</button></div>
-    <p class="mute small">Pick <b>manifest.json</b> and the <b>.txt</b> files from Restorative Scribe &gt; templates (select all). Imported templates replace built-in ones with the same name. Notes already started keep the wording they were started with.</p>
+    <p class="mute small">Pick the templates <b>.zip</b> from Restorative Scribe &gt; templates (or select manifest.json and all the .txt files). The new patient Letter Builder (.html in templates/new-patient) is picked up the same way. Imported templates replace built-in ones with the same name. Notes already started keep the wording they were started with.</p>
   </div>
   <div class="card">
     <h2>App</h2>
