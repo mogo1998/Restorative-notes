@@ -3,6 +3,7 @@
 // See SYNC-CONTRACT.md for the folder layout shared with the Windows scribe.
 import * as S from "./store.js";
 import { makeZip } from "./zip.js";
+import { LB_KEY, lbRow } from "./lb.js";
 
 const SCOPES = ["Files.ReadWrite.AppFolder"];
 const CFG_KEY = "rn-m365", STATUS_KEY = "rn-sync-status";
@@ -204,7 +205,8 @@ async function pullResults(key) {
 // ---- templates published to OneDrive (by the laptop, or by Jay) ----
 async function sha256hex(u) { const h = await crypto.subtle.digest("SHA-256", u); return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, "0")).join(""); }
 async function pullTemplates() {
-  const local = new Map((await S.getAll("tpl")).map(t => [t.path, t]));
+  const allLocal = await S.getAll("tpl");
+  const local = new Map(allLocal.filter(t => t.kind !== "lb").map(t => [t.path, t])); // the Letter Builder is handled below, never deleted here
   const groups = [["treatment", "Tre"], ["new-proposals", "Pro"], ["", "Tre"]];
   const root = await list("templates"); let manifest = null;
   const mf = root.find(f => f.name === "manifest.json");
@@ -225,6 +227,15 @@ async function pullTemplates() {
     }
   }
   for (const p of local.keys()) if (!seen.has(p)) { await S.del("tpl", p); changed++; }
+  // new patient Letter Builder: templates/new-patient/*.html (first one found)
+  if (root.some(f => f.folder && f.name === "new-patient")) {
+    const lbf = (await list("templates/new-patient")).find(f => !f.folder && /\.html?$/i.test(f.name));
+    const L = allLocal.find(t => t.kind === "lb");
+    if (lbf && !(L && L.lmd === lbf.lmd)) {
+      const u = await download(lbf); const sha = await sha256hex(u);
+      if (!L || L.sha !== sha) { await S.put("tpl", await lbRow(u, lbf.name, lbf.lmd)); changed++; }
+    }
+  }
   localStorage.setItem("rn-tpl-version", manifest && manifest.version ? String(manifest.version) : (seen.size ? "OneDrive (" + seen.size + " files)" : ""));
   if (changed && hooks.onTemplates) hooks.onTemplates();
   return changed;

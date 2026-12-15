@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Privacy lock: this page may only talk to itself and, if automatic Microsoft 365 sync is set up, to Microsoft sign-in and OneDrive. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.svc.ms; frame-src https://login.microsoftonline.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://login.microsoftonline.com https://graph.microsoft.com https://*.sharepoint.com https://*.svc.ms; frame-src 'self' https://login.microsoftonline.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rest. Notes">
-<meta name="theme-color" content="#14213d">
+<meta name="theme-color" content="#123b45" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a171b" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -24,6 +25,8 @@
   <span class="chip" id="chipNet"></span>
   <span class="chip" id="chipSync" hidden></span>
   <span class="grow"></span>
+  <button class="b small hdr" id="btnSaveAll" hidden>Save to OneDrive <span class="badge" id="saveCount" hidden></span></button>
+  <button class="b small hdr" id="btnGetAll" hidden>Get results</button>
   <button class="b small hdr" id="btnLock">Lock</button>
 </header>
 <div class="banner" id="testBanner">Test version: for trying out with made-up patients only.</div>
@@ -71,7 +74,7 @@
     <div class="notehead">
       <div><b id="noteTitle"></b><div class="mute" id="noteSub"></div></div>
       <div class="row">
-        <span id="recBox"></span>
+        <div class="row" id="recCtl"></div>
         <span class="mute" id="saveState"></span>
       </div>
     </div>
@@ -83,6 +86,10 @@
     </div>
 
     <div class="pane on" id="p-fill">
+      <div id="npWrap" hidden>
+        <p class="mute small">New patient assessment in your Letter Builder. Everything you enter is saved in this note's encrypted record on the iPad. The Note text and Letter tabs use the Letter Builder's own notes and referrer letter.</p>
+        <iframe id="npFrame" title="New patient Letter Builder"></iframe>
+      </div>
       <div class="fillgrid">
         <div>
           <div id="todo" class="mute"></div>
@@ -112,6 +119,7 @@
     <div class="pane" id="p-text">
       <div class="card">
         <div class="row between"><h3>Note text</h3><div class="row"><button class="b" id="btnRebuild">Rebuild from form</button><button class="b p" id="btnCopyNote">Copy note</button></div></div>
+        <div id="todo2" class="mb"></div>
         <p class="mute" id="handMsg">This follows the form. You can edit it here; after that, form changes no longer overwrite it unless you press Rebuild.</p>
         <textarea id="noteText" rows="24"></textarea>
       </div>
@@ -131,14 +139,14 @@
       <div class="card">
         <h3>Recording</h3>
         <p class="mute">Records on this iPad only (encrypted). Nothing is transcribed here: the recording goes to the laptop scribe with this note. Make sure the patient has agreed to being recorded. Keep the app open and the screen on while recording.</p>
-        <div class="row" id="recCtl"></div>
+        <p class="mute small">Use the red <b>● Record</b> button at the top of the note.</p>
         <div id="clips"></div>
       </div>
       <div class="card">
         <h3>Send to laptop</h3>
         <p class="mute" id="sendState"></p>
-        <div class="row"><button class="b p" id="btnSend">Send to laptop</button><button class="b" id="btnImport">Get laptop results</button></div>
-        <p class="mute small">Send: the share sheet opens; choose <b>Save to Files</b> &gt; OneDrive &gt; Restorative Scribe &gt; inbox. Results: pick the file from Restorative Scribe &gt; results.</p>
+        <div class="row"><button class="b p" id="btnSend">Save to OneDrive</button><button class="b" id="btnImport">Get results</button></div>
+        <p class="mute small"><b>Save to OneDrive</b> (also at the top of every screen) saves every note that changed since it was last saved, with its recordings, plus an encrypted backup, in one go. In the share sheet choose <b>Save to Files</b>, check the folder is OneDrive &gt; Restorative Scribe &gt; inbox, and tap Save. <b>Get results</b>: open Restorative Scribe &gt; results, tap Select, choose the files and tap Open.</p>
       </div>
       <div class="card" id="resCard" hidden>
         <h3>Laptop results <span class="mute" id="resMeta"></span></h3>
@@ -231,6 +239,19 @@
   <p class="mute small" id="lineOrig"></p>
   <textarea id="lineText" rows="3"></textarea>
   <div class="row mt"><button class="b p" id="lineOk">Use this wording</button><button class="b" id="lineOut">Leave this line out</button><button class="b" id="lineReset">Template wording</button><button class="b" id="lineCancel">Cancel</button></div>
+</dialog>
+<dialog id="walkDlg" class="walk">
+  <div class="row between"><b id="walkCount"></b><button class="b small" id="walkClose">Close</button></div>
+  <div class="sec" id="walkSec"></div>
+  <div class="pre walkctx" id="walkCtx"></div>
+  <div id="walkBody"></div>
+  <div class="row mt"><button class="b" id="walkBack">Back</button><button class="b" id="walkSkip">Skip for now</button><button class="b p" id="walkNext">Next</button></div>
+</dialog>
+<dialog id="finDlg">
+  <h3>Open items</h3>
+  <p id="finMsg"></p>
+  <div id="finList"></div>
+  <div class="row mt"><button class="b p" id="finWalk">Go through them</button><button class="b" id="finTidy">Copy without them</button><button class="b" id="finCancel">Cancel</button></div>
 </dialog>
 <input type="file" id="filePick" multiple hidden>
 <div id="toast" hidden></div>

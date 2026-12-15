@@ -3,6 +3,7 @@ import * as S from "./store.js";
 import * as A from "./audio.js";
 import * as Y from "./sync.js";
 import { readZip } from "./zip.js";
+import { LB_KEY, NP_NAMES, lbRow } from "./lb.js";
 import { TEMPLATES, TPL_VERSION } from "./templates.js";
 import { APP_VERSION } from "./version.js";
 
@@ -25,11 +26,12 @@ function showPane(p) { $$("#seg button").forEach(b => b.classList.toggle("on", b
 $("#seg").addEventListener("click", e => { const b = e.target.closest("button[data-p]"); if (b) showPane(b.dataset.p); });
 
 /* ================= templates ================= */
-let IMPORTED = [];
-async function loadImported() { try { IMPORTED = await S.getAll("tpl"); } catch (_) { IMPORTED = []; } }
+let IMPORTED = [], LB = null;
+async function loadImported() { let all = []; try { all = await S.getAll("tpl"); } catch (_) { } IMPORTED = all.filter(t => t.kind !== "lb"); LB = all.find(t => t.kind === "lb") || null; }
 function allTemplates() {
   const map = new Map(); TEMPLATES.forEach(t => map.set(t.key, Object.assign({ src: "built-in" }, t)));
   IMPORTED.forEach(t => map.set(t.key, { key: t.key, group: t.group, name: t.title, text: t.text, src: "OneDrive" }));
+  if (LB) LB.presets.forEach(k => map.set("np:" + k, { key: "np:" + k, group: "New patient (Letter Builder)", name: "New patient – " + (NP_NAMES[k] || k), text: "", src: "OneDrive", np: k }));
   return [...map.values()];
 }
 function tplVersion() { const v = localStorage.getItem("rn-tpl-version"); const imp = (v || "imported from OneDrive"); if (!TEMPLATES.length) return IMPORTED.length ? imp : "none yet"; return IMPORTED.length ? imp + " + built-in " + TPL_VERSION : "built-in " + TPL_VERSION; }
@@ -39,7 +41,7 @@ function renderTplList() {
   let h = ""; groups.forEach((ts, g) => {
     h += '<div class="tgroup"><h4>' + esc(g) + '</h4><div class="tgrid">' + ts.sort((a, b) => a.name.localeCompare(b.name)).map(t => '<button class="b" data-tpl="' + esc(t.key) + '">' + esc(t.name) + (t.src === "OneDrive" ? '<span class="src">from OneDrive</span>' : "") + "</button>").join("") + "</div></div>";
   });
-  if (!allTemplates().length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Open the <b>treatment</b> folder, select <b>manifest.json</b> (one level up, if shown) and all the .txt files. Then do the same for <b>new-proposals</b>.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ".txt,.json,text/plain,application/json"); return; }
+  if (!allTemplates().length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Open the <b>treatment</b> folder, select <b>manifest.json</b> (one level up, if shown) and all the .txt files. Then do the same for <b>new-proposals</b>.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ".txt,.json,.html,text/plain,application/json,text/html"); return; }
   $("#tplList").innerHTML = h || '<p class="mute">No template matches.</p>';
 }
 $("#tplSearch").addEventListener("input", renderTplList);
@@ -74,6 +76,8 @@ $("#btnUnlock").addEventListener("click", doUnlock);
 async function lockNow(msg) {
   if (A.state() !== "inactive") return; // never lock in the middle of a recording
   await flushSave();
+  document.querySelectorAll("dialog[open]").forEach(d => d.close()); $("#walkBody").innerHTML = ""; $("#walkCtx").innerHTML = ""; $("#finList").innerHTML = "";
+  $("#btnSaveAll").hidden = true; $("#btnGetAll").hidden = true; npClose(); PTIDX = null;
   S.lock(); CUR = null; DOC = null; $("#noteArea").hidden = true; $("#noNote").hidden = false;
   $("#ptList").innerHTML = ""; $("#entList").innerHTML = ""; $("#drafts").innerHTML = ""; ["ptName", "ptHosp", "ptDob", "refName", "refPrac"].forEach(id => $("#" + id).value = "");
   showLock(msg);
@@ -85,7 +89,7 @@ setInterval(idleCheck, 15000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") idleCheck(); else flushSave(); });
 
 async function afterUnlock() {
-  await loadImported(); renderTplList();
+  await loadImported(); renderTplList(); $("#btnSaveAll").hidden = false; $("#btnGetAll").hidden = false; renderSaveCount();
   // recordings interrupted by the app closing
   try {
     for (const o of await A.recoverOrphans()) {
@@ -106,11 +110,45 @@ async function findPatient(pt) {
   const pts = await S.allItems("pt");
   return pts.find(p => pt.hosp ? p.hosp === pt.hosp : (!p.hosp && p.name.toLowerCase() === pt.name.toLowerCase() && p.dob === pt.dob)) || null;
 }
-$("#ptHosp").addEventListener("change", async () => {
-  if (!S.isUnlocked()) return; const p = await findPatient(readPt()); const el = $("#ptMatch");
-  if (p && $("#ptHosp").value.trim()) { el.innerHTML = "Known patient: <b>" + esc(p.name) + "</b>" + (p.dob ? ", DOB " + esc(fmtDate(p.dob)) : "") + ' <button class="b small" id="btnUsePt">Use these details</button>'; $("#btnUsePt").onclick = () => { $("#ptName").value = p.name; $("#ptDob").value = p.dob || ""; el.textContent = ""; }; }
-  else el.textContent = "";
+// ---- patient look-up: typing a name or hospital number suggests patients already on this iPad ----
+// Everything comes from the encrypted records (decrypted in memory only while unlocked).
+let PTIDX = null;
+async function ptIndex() {
+  if (PTIDX) return PTIDX;
+  const pts = await S.allItems("pt"), notes = await S.allItems("note"); const by = new Map();
+  notes.forEach(n => { if (!by.has(n.ptId)) by.set(n.ptId, []); by.get(n.ptId).push(n); });
+  PTIDX = pts.map(p => {
+    const ns = (by.get(p.id) || []).sort((a, b) => (b.apptDate || "").localeCompare(a.apptDate || "") || (b.created || 0) - (a.created || 0));
+    const last = ns[0]; let site = "";
+    for (const n of ns) { site = noteSite(n); if (site) break; }
+    const ref = (ns.find(n => n.ref && (n.ref.name || n.ref.practice)) || {}).ref || null;
+    return { p, last, count: ns.length, site, ref };
+  });
+  return PTIDX;
+}
+function noteSite(n) {
+  if (n.kind2 === "np" || !n.tplText || !n.state) return "";
+  try { const d = E.restoreDoc(n.tplText, n.state); let v = ""; E.walk(d.nodes, x => { if (v) return; const li = E.linkInfo(d, x); if (li && ["site", "sites", "tooth", "teeth"].includes(li.key)) v = E.linkValue(d, x) || ""; }); return v; } catch (_) { return ""; }
+}
+const norm = t => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+async function suggestPts(src) {
+  const box = $("#ptMatch"); if (!S.isUnlocked()) return;
+  const qn = norm($("#ptName").value), qh = norm($("#ptHosp").value).replace(/\s/g, "");
+  const q = src === "hosp" ? qh : qn; if (q.length < 2) { box.innerHTML = ""; return; }
+  const hits = (await ptIndex()).filter(({ p }) => src === "hosp" ? norm(p.hosp).replace(/\s/g, "").startsWith(q) : norm(p.name).split(" ").some(w => w.startsWith(q)) || norm(p.name).startsWith(q))
+    .sort((a, b) => ((b.last && b.last.apptDate) || "").localeCompare((a.last && a.last.apptDate) || "")).slice(0, 6);
+  box.innerHTML = hits.length ? '<div class="ptsug">' + hits.map(({ p, last, count, site }) => '<button type="button" class="b" data-pt="' + p.id + '"><b>' + esc(p.name || "(no name)") + "</b>" + (p.hosp ? " · " + esc(p.hosp) : "") + (p.dob ? " · DOB " + esc(fmtDate(p.dob)) : "") +
+    '<span class="mute small">' + (last ? "Last: " + esc(last.tplName) + ", " + esc(fmtDate(last.apptDate)) + (site ? " · site " + esc(site) : "") + (count > 1 ? " · " + count + " notes" : "") : "No notes yet") + "</span></button>").join("") + "</div>" : "";
+}
+["ptName", "ptHosp"].forEach(id => $("#" + id).addEventListener("input", () => { clearTimeout(suggestPts.t); suggestPts.t = setTimeout(() => suggestPts(id === "ptHosp" ? "hosp" : "name"), 200); }));
+$("#ptMatch").addEventListener("click", async e => {
+  const b = e.target.closest("[data-pt]"); if (!b) return; const hit = (await ptIndex()).find(x => x.p.id === b.dataset.pt); if (!hit) return;
+  const { p, last, site, ref } = hit;
+  $("#ptName").value = p.name || ""; $("#ptHosp").value = p.hosp || ""; $("#ptDob").value = p.dob || "";
+  if (ref) { $("#refName").value = ref.name || ""; $("#refPrac").value = ref.practice || ""; }
+  $("#ptMatch").innerHTML = '<span class="okt">Using ' + esc(p.name || p.hosp) + "'s details" + (last ? ". Last visit: " + esc(last.tplName) + ", " + esc(fmtDate(last.apptDate)) + (site ? " (site " + esc(site) + ")" : "") : "") + ". Now choose the appointment type.</span>";
 });
+["ptName", "ptHosp"].forEach(id => $("#" + id).addEventListener("focus", () => { PTIDX = null; })); // pick up records restored or synced since
 async function startNote(key) {
   if (!S.isUnlocked()) return showLock();
   const t = allTemplates().find(x => x.key === key); if (!t) return;
@@ -121,13 +159,15 @@ async function startNote(key) {
   if (p) { ptId = p.id; if ((pt.name && pt.name !== p.name) || (pt.dob && pt.dob !== p.dob)) await S.saveItem("pt", { name: pt.name || p.name, hosp: p.hosp, dob: pt.dob || p.dob, created: p.created }, p.id); }
   else ptId = await S.saveItem("pt", { name: pt.name, hosp: pt.hosp, dob: pt.dob, created: Date.now() });
   const note = { uid: uuid(), ptId, pt, apptDate: $("#apDate").value || todayISO(), tplKey: t.key, tplName: t.name, tplText: t.text, tplSrc: t.src, tplVersion: tplVersion(), state: null, freeNotes: "", noteText: "", noteHand: false, letter: "", letterTo: "ref", ref: { name: $("#refName").value.trim(), practice: $("#refPrac").value.trim() }, clips: [], send: { rev: 0, wantedRev: 0 }, result: null, created: Date.now(), status: "draft" };
-  const d = E.newDoc(t.text); note.state = E.docState(d); note.noteText = E.finalText(d, false, true);
-  const id = await S.saveItem("note", note); note.id = id;
+  if (t.np) { note.kind2 = "np"; note.np = t.np; note.state = { lb: null }; note.tplVersion = "Letter Builder " + (LB ? LB.sha.slice(0, 8) : ""); }
+  else { const d = E.newDoc(t.text); note.state = E.docState(d); note.noteText = E.finalText(d, false, true); }
+  const id = await S.saveItem("note", note); note.id = id; PTIDX = null;
   ["ptName", "ptHosp", "ptDob", "refName", "refPrac"].forEach(i => $("#" + i).value = ""); $("#ptMatch").textContent = "";
   openNote(note); showTab("note"); showPane("fill");
 }
 function openNote(n) {
-  CUR = n; DOC = E.restoreDoc(n.tplText, n.state); localStorage.setItem("rn-open", n.id); dirty = false;
+  CUR = n; DOC = n.kind2 === "np" ? null : E.restoreDoc(n.tplText, n.state); localStorage.setItem("rn-open", n.id); dirty = false;
+  $("#npWrap").hidden = !(n.kind2 === "np"); $("#p-fill .fillgrid").hidden = n.kind2 === "np"; if (n.kind2 === "np") openNP(n); else npClose();
   $("#noNote").hidden = true; $("#noteArea").hidden = false;
   $("#noteTitle").textContent = (n.pt.name || "(no name)") + (n.pt.hosp ? " · " + n.pt.hosp : "");
   $("#noteSub").textContent = n.tplName + " · " + fmtDate(n.apptDate) + (n.tplSrc === "OneDrive" ? " · template from OneDrive" : "");
@@ -137,37 +177,50 @@ function openNote(n) {
 }
 function changed() {
   if (!CUR) return; dirty = true; $("#saveState").textContent = "Saving…";
-  CUR.state = E.docState(DOC); if (!CUR.noteHand) CUR.noteText = E.finalText(DOC, false, true);
+  if (DOC) { CUR.state = E.docState(DOC); if (!CUR.noteHand) CUR.noteText = E.finalText(DOC, false, true); }
   clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 700);
 }
 async function flushSave() {
   clearTimeout(saveTimer); if (!CUR || !dirty || !S.isUnlocked()) return; dirty = false;
   const fresh = await S.loadItem(CUR.id); // keep fields other parts of the app may have changed (results, send state)
   if (fresh) { CUR.result = fresh.result; CUR.send = Object.assign({}, fresh.send, { wantedRev: Math.max(fresh.send.wantedRev || 0, CUR.send.wantedRev || 0) }); CUR.clips = fresh.clips; }
-  await S.saveItem("note", strip(CUR), CUR.id); $("#saveState").textContent = "Saved " + new Date().toTimeString().slice(0, 5);
+  await S.saveItem("note", strip(CUR), CUR.id); PTIDX = null; $("#saveState").textContent = "Saved " + new Date().toTimeString().slice(0, 5); clearTimeout(renderSaveCount.t); renderSaveCount.t = setTimeout(renderSaveCount, 1500);
   scheduleSync();
 }
 
 /* ---------- fill-in form ---------- */
 function chip(k, v, on, enabled, label, cls) { return '<button type="button" class="chip-o' + (on ? " on" : "") + (cls ? " " + cls : "") + '" data-k="' + k + '" data-v="' + esc(v) + '"' + (enabled ? "" : " disabled") + ">" + esc(label || v) + "</button>"; }
 function ctlHTML(n, s, enabled) {
-  if (n.t === "gap") return '<input type="text" data-k="v" placeholder="' + esc(n.label) + (n.manualOnly ? " (clinician to complete)" : "") + '" value="' + esc(s.val || "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off">';
+  const out = s.val === false;
+  const outChip = '<div class="chips mt-s">' + chip("out", "1", out, enabled, out ? "Left out of the note (tap to undo)" : "Leave this line out", "clr") + "</div>";
+  if (n.t === "gap") {
+    const li = E.linkInfo(DOC, n), hint = s.src === "link" ? '<div class="linkhint">Filled from your earlier entry. Change it here if it differs.</div>' : "";
+    if (li && li.compound) {
+      const p = s.p || [typeof s.val === "string" ? s.val : "", ""];
+      return '<div class="two"><input type="text" data-k="p0" placeholder="' + esc(li.key) + '" value="' + esc(out ? "" : p[0] || "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off"><input type="text" data-k="p1" placeholder="' + esc(li.rest) + '" value="' + esc(out ? "" : p[1] || "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off"></div>' + hint + outChip;
+    }
+    return '<input type="text" data-k="v" placeholder="' + esc(n.label === "value" && li ? "site" : n.label) + (n.manualOnly ? " (clinician to complete)" : "") + '" value="' + esc(typeof s.val === "string" ? s.val : "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off">' + hint + outChip;
+  }
   if (n.t === "choice") {
     const known = n.opts.includes(s.val);
-    let h = '<div class="chips">' + n.opts.map(o => chip("chip", o, s.val === o, enabled)).join("") + (s.val !== null && s.val !== "" ? chip("clr", "", false, enabled, "✕ clear", "clr") : "") + "</div>";
-    if (n.free) h += '<input type="text" data-k="f" placeholder="or type: ' + esc(n.free === "other" ? "something else" : n.free) + '" value="' + esc(s.val && !known ? s.val : "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off">';
-    return h;
+    let h = '<div class="chips">' + n.opts.map(o => chip("chip", o, s.val === o, enabled)).join("") + (s.val !== null && s.val !== "" && !out ? chip("clr", "", false, enabled, "✕ clear", "clr") : "") + "</div>";
+    if (n.free) h += '<input type="text" data-k="f" placeholder="or type: ' + esc(n.free === "other" ? "something else" : n.free) + '" value="' + esc(typeof s.val === "string" && !known ? s.val : "") + '"' + (enabled ? "" : " disabled") + ' autocomplete="off">';
+    return h + outChip;
   }
   return '<div class="chips">' + chip("oin", "1", s.val === true, enabled, "Include") + chip("oin", "0", s.val === false, enabled, "Leave out") + (s.val !== null ? chip("oin", "", false, enabled, "Undecided", "clr") : "") + "</div>";
+}
+function slotCls(n, s, enabled) { return !enabled ? "off" : s.src === "ai" ? "ai" : (s.src === "man" || s.src === "link") ? "man" : s.val === false ? "" : (n.t === "opt" ? (s.val === null ? "todo" : "") : (E.nodeResolved(DOC, n) ? "" : "todo")); }
+function slotHTML({ n, enabled, depth }) {
+  const s = DOC.st[n.id];
+  return '<div class="slot ' + slotCls(n, s, enabled) + (depth ? " d" + Math.min(depth, 3) : "") + '" data-id="' + n.id + '"><div class="ctx">' + esc(n.t === "opt" ? "Optional: " + n.ctx : n.ctx || "") + "</div>" + ctlHTML(n, s, enabled) + "</div>";
 }
 function renderFill() {
   if (!DOC) return;
   let h = "", lastHead = null;
-  E.slotList(DOC).forEach(({ n, enabled, depth }) => {
-    const s = DOC.st[n.id];
-    if (depth === 0 && n.head !== lastHead) { h += '<div class="sec">' + esc(E.expandAbbr(n.head) === n.head ? n.head : n.head + " – " + E.expandAbbr(n.head)) + "</div>"; lastHead = n.head; }
-    const cls = !enabled ? "off" : s.src === "ai" ? "ai" : s.src === "man" ? "man" : (n.t === "opt" ? (s.val === null ? "todo" : "") : (E.nodeResolved(DOC, n) ? "" : "todo"));
-    h += '<div class="slot ' + cls + (depth ? " d" + Math.min(depth, 3) : "") + '" data-id="' + n.id + '"><div class="ctx">' + esc(n.t === "opt" ? "Optional: " + n.ctx : n.ctx || "") + "</div>" + ctlHTML(n, s, enabled) + "</div>";
+  E.slotList(DOC).forEach(e => {
+    const n = e.n;
+    if (e.depth === 0 && n.head !== lastHead) { h += '<div class="sec">' + esc(E.expandAbbr(n.head) === n.head ? n.head : n.head + " – " + E.expandAbbr(n.head)) + "</div>"; lastHead = n.head; }
+    h += slotHTML(e);
   });
   const box = $("#slots"); const fe = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
   const focusSel = fe && fe.closest("[data-id]") ? '[data-id="' + fe.closest("[data-id]").dataset.id + '"] [data-k="' + fe.dataset.k + '"]' : null;
@@ -176,35 +229,126 @@ function renderFill() {
   if (focusSel) { const el = box.querySelector(focusSel); if (el) { el.focus(); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (_) { } } }
   renderExtras(); renderPreview();
 }
+// Redraw single slots (after a linked field was filled) without touching the box being typed in.
+function refreshSlots(ids) {
+  if (!ids || !ids.length) return; const list = E.slotList(DOC);
+  ids.forEach(id => { const e = list.find(x => x.n.id === id), el = $('#slots .slot[data-id="' + id + '"]'); if (!e || !el || el.contains(document.activeElement)) return; el.outerHTML = slotHTML(e); });
+}
 function renderPreview() {
   if (!DOC) return;
   $("#preview").innerHTML = E.finalText(DOC, true, false);
-  const u = E.unresolved(DOC).length;
-  $("#todo").innerHTML = u ? '<span class="s-gap">' + u + " item" + (u > 1 ? "s" : "") + " still to complete or decide</span>" : '<span class="okt">Everything is filled in. Please still read the whole note.</span>';
+  const u = walkList().length;
+  const t = u ? '<span class="s-gap">' + u + " item" + (u > 1 ? "s" : "") + ' still to complete or decide</span> <button class="b small p" data-walk="1">Go through them</button>' : '<span class="okt">Everything is filled in or decided. Please still read the whole note.</span>';
+  $("#todo").innerHTML = t; $("#todo2").innerHTML = CUR && !CUR.noteHand ? t : "";
 }
 function renderExtras() {
   $("#extras").innerHTML = DOC.extras.map(x => '<div class="xline" data-x="' + x.id + '"><input type="text" data-k="xt" value="' + esc(x.text) + '" placeholder="Type or dictate the line" autocomplete="off"><button class="b small" data-k="xdel">Remove</button><select data-k="xsec">' + DOC.sections.map(s => "<option" + (s === x.sec ? " selected" : "") + ">" + esc(s) + "</option>").join("") + "</select></div>").join("");
 }
-function afterManual(id) { if (id) { const s = DOC.st[id]; if (s && s.val !== null && s.val !== "" && s.val !== false) E.includeParents(DOC, id); } renderFill(); changed(); }
-$("#slots").addEventListener("click", e => {
-  const b = e.target.closest("button.chip-o"); if (!b) return; const d = b.closest(".slot[data-id]"); if (!d) return; const s = DOC.st[d.dataset.id];
-  const k = b.dataset.k, v = b.dataset.v;
+function afterManual(id) { if (id) { const s = DOC.st[id]; if (s && s.val !== null && s.val !== "" && s.val !== false) E.includeParents(DOC, id); E.propagateLinks(DOC, id); } renderFill(); changed(); }
+// Shared by the form and the walk-through: apply a chip tap or typing to slot `id`. Returns true when a
+// chip decided the item (so the walk-through can move on).
+function slotClick(id, b) {
+  const s = DOC.st[id], k = b.dataset.k, v = b.dataset.v;
   if (k === "chip") s.val = s.val === v ? null : v; else if (k === "clr") s.val = null; else if (k === "oin") s.val = v === "" ? null : v === "1";
-  s.src = s.val === null ? null : "man"; s.q = ""; afterManual(d.dataset.id);
+  else if (k === "out") { s.val = s.val === false ? null : false; if (s.val === false) s.p = undefined; }
+  s.src = s.val === null ? null : "man"; s.q = "";
+  return s.val !== null;
+}
+function slotType(id, el) {
+  const s = DOC.st[id], k = el.dataset.k;
+  if (k === "p0" || k === "p1") {
+    const box = el.closest(".slot"); const p = [box.querySelector('[data-k="p0"]').value, box.querySelector('[data-k="p1"]').value];
+    s.p = p; const j = p.map(x => x.trim()).filter(Boolean).join(", "); s.val = j || null;
+  } else s.val = el.value.trim() ? el.value : null;
+  s.src = s.val === null ? null : "man"; s.q = "";
+}
+$("#slots").addEventListener("click", e => {
+  const b = e.target.closest("button.chip-o"); if (!b) return; const d = b.closest(".slot[data-id]"); if (!d) return;
+  slotClick(d.dataset.id, b); afterManual(d.dataset.id);
 });
+const TYPE_KEYS = ["v", "f", "p0", "p1"];
 $("#slots").addEventListener("input", e => {
-  const k = e.target.dataset.k; if (k !== "v" && k !== "f") return; const d = e.target.closest(".slot[data-id]"); const s = DOC.st[d.dataset.id];
-  s.val = e.target.value.trim() ? e.target.value : null; s.src = s.val === null ? null : "man"; s.q = ""; d.className = d.className.replace(/\b(todo|man|ai)\b/g, "").trim() + (s.val === null ? " todo" : " man"); renderPreview(); changed();
+  if (!TYPE_KEYS.includes(e.target.dataset.k)) return; const d = e.target.closest(".slot[data-id]"); const id = d.dataset.id;
+  slotType(id, e.target); const s = DOC.st[id];
+  d.className = d.className.replace(/\b(todo|man|ai)\b/g, "").trim() + (s.val === null ? " todo" : " man");
+  refreshSlots(E.propagateLinks(DOC, id)); renderPreview(); changed();
 });
 // On leaving a text box only redraw the form if an enclosing optional block switched on; a full redraw
 // here would swallow the tap (on an option chip, say) that moved focus away.
 $("#slots").addEventListener("change", e => {
-  const k = e.target.dataset.k; if (k !== "v" && k !== "f") return; const d = e.target.closest(".slot[data-id]"); const s = DOC.st[d.dataset.id];
-  s.val = e.target.value.trim() || null; s.src = s.val === null ? null : "man";
-  const before = JSON.stringify(DOC.st); if (s.val !== null) E.includeParents(DOC, d.dataset.id);
-  if (JSON.stringify(DOC.st) !== before) setTimeout(renderFill, 350); else { d.className = d.className.replace(/\b(todo|man|ai)\b/g, "").trim() + (s.val === null ? " todo" : " man"); renderPreview(); }
+  if (!TYPE_KEYS.includes(e.target.dataset.k)) return; const d = e.target.closest(".slot[data-id]"); const id = d.dataset.id;
+  slotType(id, e.target); const s = DOC.st[id]; if (typeof s.val === "string") s.val = s.val.trim();
+  const before = JSON.stringify(DOC.st); if (s.val !== null) E.includeParents(DOC, id);
+  const linked = E.propagateLinks(DOC, id);
+  if (JSON.stringify(DOC.st) !== before && !linked.length) setTimeout(renderFill, 350); else { d.className = d.className.replace(/\b(todo|man|ai)\b/g, "").trim() + (s.val === null ? " todo" : " man"); refreshSlots(linked); renderPreview(); }
   changed();
 });
+
+/* ---------- walk-through of open items ---------- */
+// Items still open, in note order. An undecided optional block is asked about first; its own gaps
+// come only once it is included. Items skipped in this walk-through are left for later.
+let WALK = null;
+function walkList(skip) {
+  const out = []; if (!DOC) return out;
+  (function w(nodes) {
+    nodes.forEach(n => {
+      if (n.t === "text" || n.t === "line") return; const s = DOC.st[n.id];
+      if (n.t === "opt") { if (s.val === null) out.push(n); else if (s.val === true) w(n.kids); return; }
+      if (!E.nodeResolved(DOC, n)) out.push(n);
+    });
+  })(DOC.nodes);
+  return skip ? out.filter(n => !skip.has(n.id)) : out;
+}
+function openWalk() {
+  if (!DOC) return; WALK = { skip: new Set(), hist: [], cur: null };
+  if (!walkList().length) { toast("Nothing is left to complete."); return; }
+  $("#walkDlg").showModal(); walkShow(null);
+}
+function walkShow(id) {
+  const list = walkList(WALK.skip), total = walkList().length;
+  const n = id ? E.findNode(DOC, id) : list[0];
+  if (!n) { walkEnd(); return; }
+  WALK.cur = n.id;
+  const e = E.slotList(DOC).find(x => x.n.id === n.id) || { n, enabled: true, depth: 0 };
+  $("#walkCount").textContent = total + " open item" + (total === 1 ? "" : "s") + (WALK.skip.size ? " (" + WALK.skip.size + " skipped)" : "");
+  $("#walkSec").textContent = E.expandAbbr(n.head) === n.head ? n.head : n.head + " – " + E.expandAbbr(n.head);
+  const html = E.finalText(DOC, true, false).split("\n"); const line = html.find(l => l.indexOf('data-sid="' + n.id + '"') >= 0) || esc(n.ctx || "");
+  $("#walkCtx").innerHTML = line.replace('data-sid="' + n.id + '"', 'data-sid="' + n.id + '" data-cur="1"');
+  $("#walkBody").innerHTML = slotHTML(Object.assign({}, e, { enabled: true, depth: 0 }));
+  $("#walkBack").disabled = !WALK.hist.length;
+  const inp = $("#walkBody input[type=text]"); if (inp && n.t === "gap") setTimeout(() => inp.focus(), 60);
+}
+function walkCommit() {
+  const id = WALK && WALK.cur; if (!id) return;
+  const s = DOC.st[id]; if (typeof s.val === "string") { s.val = s.val.trim() || null; if (s.val === null) s.src = null; }
+  if (s.val !== null && s.val !== false) E.includeParents(DOC, id); E.propagateLinks(DOC, id);
+}
+function walkNext(skipIt) {
+  const id = WALK.cur; walkCommit();
+  if (skipIt || !(E.nodeResolved(DOC, E.findNode(DOC, id)) || DOC.st[id].val === true || DOC.st[id].val === false)) WALK.skip.add(id);
+  WALK.hist.push(id); renderFill(); changed(); walkShow(null);
+}
+function walkEnd() {
+  const left = walkList().length;
+  $("#walkCount").textContent = left ? left + " item" + (left === 1 ? " is" : "s are") + " still open" : "All done";
+  $("#walkSec").textContent = ""; $("#walkCtx").innerHTML = "";
+  $("#walkBody").innerHTML = left ? '<p>Skipped items stay in the form. When you copy the note you can leave their lines out, so no [bracketed] text is copied.</p>' : '<p class="okt">Everything is filled in or decided. Please still read the whole note.</p>';
+  WALK.cur = null; $("#walkBack").disabled = !WALK.hist.length;
+}
+$("#walkBody").addEventListener("click", e => {
+  const b = e.target.closest("button.chip-o"); if (!b || !WALK.cur) return; const id = WALK.cur;
+  const decided = slotClick(id, b); const n = E.findNode(DOC, id);
+  if (decided && b.dataset.k !== "clr") { walkCommit(); renderFill(); changed(); setTimeout(() => walkNext(false), 180); }
+  else { $("#walkBody").innerHTML = slotHTML({ n, enabled: true, depth: 0 }); renderPreview(); changed(); }
+});
+$("#walkBody").addEventListener("input", e => { if (!WALK.cur || !TYPE_KEYS.includes(e.target.dataset.k)) return; slotType(WALK.cur, e.target); changed(); });
+$("#walkBody").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("input[type=text]")) { e.preventDefault(); walkNext(false); } });
+$("#walkNext").addEventListener("click", () => WALK.cur ? walkNext(false) : $("#walkDlg").close());
+$("#walkSkip").addEventListener("click", () => WALK.cur && walkNext(true));
+$("#walkBack").addEventListener("click", () => { if (WALK.cur) walkCommit(); const id = WALK.hist.pop(); if (!id) return; WALK.skip.delete(id); renderFill(); walkShow(id); });
+$("#walkClose").addEventListener("click", () => { if (WALK && WALK.cur) walkCommit(); $("#walkDlg").close(); renderFill(); changed(); });
+document.addEventListener("click", e => { if (e.target.closest("[data-walk]")) openWalk(); });
+
 $("#btnAddX").addEventListener("click", () => { DOC.extras.push({ id: "x" + (++DOC.xSeq), sec: E.GENERAL, text: "", q: "", src: "man", on: true }); renderExtras(); const ins = $$('#extras [data-k="xt"]'); if (ins.length) ins[ins.length - 1].focus(); changed(); });
 $("#extras").addEventListener("input", e => { const xd = e.target.closest("[data-x]"); if (!xd || e.target.dataset.k !== "xt") return; const x = DOC.extras.find(y => y.id === xd.dataset.x); x.text = e.target.value; x.src = "man"; renderPreview(); changed(); });
 $("#extras").addEventListener("change", e => { const xd = e.target.closest("[data-x]"); if (!xd) return; const x = DOC.extras.find(y => y.id === xd.dataset.x); if (e.target.dataset.k === "xsec") { x.sec = e.target.value; renderPreview(); changed(); } });
@@ -229,19 +373,37 @@ $("#lineReset").addEventListener("click", () => lineSet(null));
 $("#lineCancel").addEventListener("click", () => { $("#lineDlg").close(); dlgLine = null; });
 
 /* ---------- note text ---------- */
-function syncNoteText() { if (!CUR) return; if (!CUR.noteHand) { CUR.noteText = E.finalText(DOC, false, true); $("#noteText").value = CUR.noteText; } $("#handMsg").textContent = CUR.noteHand ? "Edited by hand: form changes no longer change this text. Press Rebuild from form to start again from the form." : "This follows the form. You can edit it here; after that, form changes no longer overwrite it unless you press Rebuild."; }
+function syncNoteText() { if (!CUR) return; if (!CUR.noteHand) { CUR.noteText = DOC ? E.finalText(DOC, false, true) : npOut().notes || CUR.noteText || ""; $("#noteText").value = CUR.noteText; } $("#handMsg").textContent = CUR.noteHand ? "Edited by hand: form changes no longer change this text. Press Rebuild from form to start again from the form." : "This follows the form. You can edit it here; after that, form changes no longer overwrite it unless you press Rebuild."; }
 $("#noteText").addEventListener("input", () => { if (!CUR) return; CUR.noteHand = true; CUR.noteText = $("#noteText").value; changed(); });
 $("#btnRebuild").addEventListener("click", () => { if (!CUR) return; if (CUR.noteHand && !confirm("Replace your hand edits with the text from the form?")) return; CUR.noteHand = false; syncNoteText(); changed(); });
 async function copyText(t, what) {
   if (/\[[^\]]+\]/.test(t) && !confirm("The " + what + " still contains [bracketed] gaps. Copy anyway?")) return false;
   try { await navigator.clipboard.writeText(t); toast(what[0].toUpperCase() + what.slice(1) + " copied."); return true; } catch (e) { toast("Could not copy: " + e.message); return false; }
 }
-$("#btnCopyNote").addEventListener("click", () => { syncNoteText(); copyText($("#noteText").value, "note"); });
+// Copying: if the note still follows the form and items are open, offer the walk-through or a tidy
+// copy that leaves out the lines with open items (listed, so nothing disappears unseen).
+function finishAsk(what, onTidy) {
+  const lines = E.leftOut(DOC), u = walkList().length;
+  $("#finMsg").textContent = u + " item" + (u === 1 ? " is" : "s are") + " still open in this note.";
+  $("#finList").innerHTML = lines.length ? "<p class=\"mute small\">Copying without them leaves out these lines:</p><ul>" + lines.slice(0, 15).map(l => "<li>" + esc(l) + "</li>").join("") + (lines.length > 15 ? "<li>… and " + (lines.length - 15) + " more</li>" : "") + "</ul>" : "";
+  $("#finTidy").textContent = "Copy " + what + " without them";
+  $("#finTidy").onclick = () => { $("#finDlg").close(); onTidy(); };
+  $("#finWalk").onclick = () => { $("#finDlg").close(); openWalk(); };
+  $("#finDlg").showModal();
+}
+function tidyNote() { return DOC ? E.finalText(DOC, false, true, true) : (CUR.noteText || ""); }
+$("#btnCopyNote").addEventListener("click", () => {
+  syncNoteText();
+  if (CUR && !CUR.noteHand && walkList().length) return finishAsk("the note", () => copyText(tidyNote(), "note"));
+  copyText($("#noteText").value, "note");
+});
 
 /* ---------- letter ---------- */
 function letterFromNote() {
   const n = CUR, p = n.pt, toPt = n.letterTo === "pt";
-  let lines = (n.noteText || E.finalText(DOC, false, true)).split("\n");
+  if (n.kind2 === "np" && !toPt) { const g = npOut().gdp; if (g) return g; }
+  // open gaps never reach a letter: form-following notes use the tidy text, hand-edited ones lose lines with [INS ...]
+  let lines = (n.noteHand ? (n.noteText || "").split("\n").filter(l => !/\[INS\b/.test(l)).join("\n") : tidyNote()).split("\n");
   const cut = lines.findIndex(l => /^Batch numbers\b/.test(l.trim())); if (cut >= 0) lines = lines.slice(0, cut);
   lines = lines.filter(l => !/^(Surgeon|Assistant|Scrub nurse|Runner)\s*-/.test(l.trim()));
   const nv = lines.find(l => /^NV\b/.test(l.trim())); lines = lines.filter(l => l !== nv && !/^RFA\b/.test(l.trim()));
@@ -252,7 +414,7 @@ function letterFromNote() {
   return greet + "\n\n" + re + "\n\nI saw " + (toPt ? "you" : (p.name || "[patient]")) + " on " + fmtDate(n.apptDate) + " for " + appt + ".\n\n[Summary – edit the points below into sentences]\n\n" + body + "\n\n" + (nv ? E.expandAbbr(nv.trim().replace(/^NV:?\s*/, "Next visit: ")) + "\n\n" : "") + "Yours sincerely,\n\n[clinician]";
 }
 function checkAbbr() { const t = $("#letterText").value.replace(/^Re:.*$/m, ""); const ab = E.abbrFound(t); $("#abbrMsg").innerHTML = ab.length ? '<p class="s-gap">Abbreviations to spell out: ' + esc(ab.join(", ")) + "</p>" : (t.trim() ? '<p class="okt">No abbreviations found.</p>' : ""); return ab; }
-$("#btnLetter").addEventListener("click", () => { if (!CUR) return; syncNoteText(); if ($("#letterText").value.trim() && !confirm("Replace the current letter?")) return; $("#letterText").value = letterFromNote(); CUR.letter = $("#letterText").value; checkAbbr(); const u = E.unresolved(DOC).length; if (u) toast(u + " item" + (u > 1 ? "s are" : " is") + " still open in the note, shown in [brackets] in the letter.", 5000); changed(); });
+$("#btnLetter").addEventListener("click", () => { if (!CUR) return; syncNoteText(); if ($("#letterText").value.trim() && !confirm("Replace the current letter?")) return; $("#letterText").value = letterFromNote(); CUR.letter = $("#letterText").value; checkAbbr(); const u = walkList().length; if (u) toast(u + " item" + (u > 1 ? "s are" : " is") + " still open in the note. Lines with open items were left out of the letter.", 6000); changed(); });
 $("#letterText").addEventListener("input", () => { if (!CUR) return; CUR.letter = $("#letterText").value; changed(); clearTimeout(checkAbbr.t); checkAbbr.t = setTimeout(checkAbbr, 500); });
 $$('input[name="lto"]').forEach(r => r.addEventListener("change", () => { if (CUR) { CUR.letterTo = r.value; changed(); } }));
 $("#btnCopyLetter").addEventListener("click", () => { const ab = checkAbbr(); if (ab.length && !confirm("The letter still contains abbreviations: " + ab.join(", ") + ". Copy anyway?")) return; copyText($("#letterText").value, "letter"); });
@@ -268,11 +430,11 @@ function renderRecCtl() {
   else if (!mine) h = '<span class="mute">Recording another note…</span>';
   else h = (st === "recording" ? '<span class="recdot"></span>' : "") + '<b id="recTime"></b> ' + (st === "recording" ? '<button class="b" id="btnRecPause">Pause</button>' : '<button class="b" id="btnRecResume">Resume</button>') + '<button class="b r" id="btnRecStop">Stop</button>';
   $("#recCtl").innerHTML = h;
-  $("#recBox").innerHTML = st !== "inactive" ? '<span class="recdot"></span><span id="recTime2"></span>' : "";
+
   clearInterval(recTick); if (st !== "inactive") { recTick = setInterval(updRecTime, 1000); updRecTime(); }
   renderClips();
 }
-function updRecTime() { const s = Math.round(A.elapsed()); const t = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); if ($("#recTime")) $("#recTime").textContent = t; if ($("#recTime2")) $("#recTime2").textContent = t; }
+function updRecTime() { const s = Math.round(A.elapsed()); const t = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); if ($("#recTime")) $("#recTime").textContent = t; }
 $("#recCtl").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b || !CUR) return;
   try {
@@ -286,7 +448,7 @@ $("#recCtl").addEventListener("click", async e => {
   } catch (err) { toast("Recording: " + err.message, 5000); }
   renderRecCtl();
 });
-$("#recBox").addEventListener("click", () => showPane("laptop"));
+
 async function renderClips() {
   if (!CUR) return; const cs = CUR.clips || [];
   $("#clips").innerHTML = cs.length ? cs.map(c => '<div class="clip" data-c="' + c.id + '"><span>' + esc(fmtTime(c.startedAt)) + " · " + (c.approx ? "about " : "") + Math.round((c.durationSec || 0) / 60 * 10) / 10 + " min · " + Math.round((c.bytes || 0) / 1024) + " KB" + (c.recovered ? " · recovered" : "") + '</span><button class="b small" data-k="play">Play</button><button class="b small" data-k="del">Delete</button></div>').join("") : '<p class="mute">No recordings for this note.</p>';
@@ -308,18 +470,58 @@ async function shareOrSave(bytes, name, mime) {
   toast("Saved to Downloads. Move it to OneDrive > Restorative Scribe > inbox in the Files app.", 6000);
   return true;
 }
-$("#btnSend").addEventListener("click", async () => {
-  if (!CUR) return; if (A.state() !== "inactive") return toast("Stop the recording first.");
-  syncNoteText(); CUR.letter = $("#letterText").value; dirty = true; await flushSave();
-  const n = await S.loadItem(CUR.id); n.send = Object.assign({ rev: 0 }, n.send); n.send.wantedRev = (n.send.rev || 0) + 1;
-  if (Y.configured() && Y.signedIn()) { await S.saveItem("note", strip(n), n.id); CUR.send = n.send; try { await Y.syncNow({ appVersion: APP_VERSION, tplVersion: tplVersion() }); toast("Sent to OneDrive."); } catch (e) { toast(e.message, 5000); } renderLaptop(); return; }
-  const zip = await Y.buildVisit(n, APP_VERSION, tplVersion());
-  const bytes = SET.encSend ? await S.encFile(zip) : zip; const name = Y.visitName(n) + (SET.encSend ? ".enc" : "");
-  $("#sendState").textContent = "Choose Save to Files > OneDrive > Restorative Scribe > inbox…";
-  const ok = await shareOrSave(bytes, name, "application/zip");
-  if (ok) { n.send.rev = n.send.wantedRev; n.send.file = name; n.send.sentAt = Date.now(); await S.saveItem("note", strip(n), n.id); CUR.send = n.send; }
-  renderLaptop();
-});
+// ---- one save for everything waiting: every changed note (one .rsvisit each) + an encrypted backup ----
+async function noteSig(n) {
+  const t = JSON.stringify([n.state, n.noteText, n.noteHand, n.letter, n.letterTo, n.freeNotes, n.pt, n.apptDate, (n.clips || []).map(c => c.id)]);
+  return S.b64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t))));
+}
+async function pendingNotes() {
+  const out = [];
+  for (const n of await S.allItems("note")) { if (n.kind2 === "np" && !SEND_NP) continue; const s = n.send || {}; if (!s.rev || s.sig !== await noteSig(n)) out.push(n); }
+  return out.sort((a, b) => (a.created || 0) - (b.created || 0));
+}
+const SEND_NP = false; // the laptop does not process new patient (Letter Builder) visits yet; they go in the backup
+async function renderSaveCount() {
+  if (!S.isUnlocked()) { $("#saveCount").hidden = true; return; }
+  const k = (await pendingNotes()).length; $("#saveCount").hidden = !k; $("#saveCount").textContent = k;
+}
+async function backupBytes() {
+  const rows = (await S.rows()).filter(r => !r.deleted).map(r => ({ id: r.id, kind: r.kind, updatedAt: r.updatedAt, data: { iv: S.b64(r.data.iv), c: S.b64(r.data.c) } }));
+  const body = { format: "ipad-notes-backup-v1", made: new Date().toISOString(), app: APP_VERSION, keyinfo: S.keyInfo(), items: rows };
+  const d = new Date(), p = x => String(x).padStart(2, "0");
+  return { name: "ipad-backup-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".rsbackup", bytes: new TextEncoder().encode(JSON.stringify(body)) };
+}
+async function saveAll() {
+  if (!S.isUnlocked()) return showLock();
+  if (A.state() !== "inactive") return toast("Stop the recording first.");
+  if (CUR) { syncNoteText(); CUR.letter = $("#letterText").value; dirty = true; await flushSave(); }
+  const notes = await pendingNotes();
+  if (Y.configured() && Y.signedIn()) {
+    for (const n of notes) { n.send = Object.assign({ rev: 0 }, n.send); n.send.wantedRev = (n.send.rev || 0) + 1; await S.saveItem("note", strip(n), n.id); }
+    try { await Y.syncNow({ appVersion: APP_VERSION, tplVersion: tplVersion() }); for (const n of notes) { const f = await S.loadItem(n.id); f.send.sig = await noteSig(f); await S.saveItem("note", strip(f), f.id); } toast("Saved to OneDrive."); } catch (e) { toast(e.message, 5000); }
+    if (CUR) { const f = await S.loadItem(CUR.id); if (f) CUR.send = f.send; renderLaptop(); } renderSaveCount(); return;
+  }
+  const files = [], done = [];
+  for (const n of notes) {
+    n.send = Object.assign({ rev: 0 }, n.send); n.send.wantedRev = (n.send.rev || 0) + 1;
+    const zip = await Y.buildVisit(n, APP_VERSION, tplVersion());
+    const name = Y.visitName(n) + (SET.encSend ? ".enc" : "");
+    files.push(new File([SET.encSend ? await S.encFile(zip) : zip], name, { type: "application/zip" })); done.push([n, name]);
+  }
+  const bk = await backupBytes(); files.push(new File([bk.bytes], bk.name, { type: "application/octet-stream" }));
+  const mb = files.reduce((a, f) => a + f.size, 0) / 1048576;
+  toast((notes.length ? notes.length + " note" + (notes.length === 1 ? "" : "s") + " and a backup" : "Nothing new to send; saving a backup") + " (" + mb.toFixed(1) + " MB). Choose Save to Files > OneDrive > Restorative Scribe > inbox.", 7000);
+  let ok = false;
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); ok = true; } catch (e) { if (e.name === "AbortError") { toast("Not saved."); return; } }
+  }
+  if (!ok) { for (const f of files) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); await new Promise(r => setTimeout(r, 300)); } toast("Saved to Downloads. Move the files to OneDrive > Restorative Scribe > inbox in the Files app.", 7000); ok = true; }
+  for (const [n, name] of done) { const f = await S.loadItem(n.id); f.send = Object.assign({}, f.send, { rev: n.send.wantedRev, wantedRev: n.send.wantedRev, file: name, sentAt: Date.now() }); f.send.sig = await noteSig(f); await S.saveItem("note", strip(f), f.id); if (CUR && CUR.id === f.id) CUR.send = f.send; }
+  SET.lastBackup = Date.now(); saveSet(); renderSettings(); if (CUR) renderLaptop(); renderSaveCount();
+}
+$("#btnSend").addEventListener("click", saveAll);
+$("#btnSaveAll").addEventListener("click", saveAll);
+$("#btnGetAll").addEventListener("click", () => pick("any", ""));
 function renderLapBadge() { const r = CUR && CUR.result; const pend = r && !r.reviewed ? proposals().filter(p => !p.done).length : 0; $("#lapBadge").hidden = !pend; $("#lapBadge").textContent = pend; }
 function renderLaptop() {
   if (!CUR) return; const s = CUR.send || {};
@@ -330,7 +532,7 @@ function renderLaptop() {
 /* ---------- import (results, templates, backups) ---------- */
 let pickMode = "any";
 function pick(mode, accept) { pickMode = mode; const f = $("#filePick"); f.accept = accept || ""; f.value = ""; f.click(); }
-$("#btnImport").addEventListener("click", () => pick("result", ".json,.enc,application/json"));
+$("#btnImport").addEventListener("click", () => pick("any", ""));
 $("#filePick").addEventListener("change", async e => {
   const files = Array.from(e.target.files || []); if (!files.length) return;
   try { await handleFiles(files, pickMode); } catch (err) { toast("Import failed: " + err.message, 6000); }
@@ -345,6 +547,7 @@ async function handleFiles(files, mode) {
     if (f === manifestF) continue;
     if (/\.rsbackup$/.test(f.name)) { await restoreBackup(f); continue; }
     if (/\.txt$/i.test(f.name)) { await importTemplate(f, manifest); tpl++; continue; }
+    if (/\.html?$/i.test(f.name)) { await S.put("tpl", await lbRow(new Uint8Array(await f.arrayBuffer()), f.name, new Date(f.lastModified || Date.now()).toISOString())); tpl++; continue; }
     if (/\.r\d+\.json(\.enc)?$/.test(f.name)) { if (await importResult(JSON.parse(td.decode(await readMaybeEnc(f))))) res++; continue; }
     if (/^RS-hand-over-test/.test(f.name)) { $("#testMsg").innerHTML = '<p class="okt">Opening from OneDrive works: read "' + esc((await f.text()).slice(0, 60)) + '".</p>'; continue; }
     other.push(f.name);
@@ -406,7 +609,7 @@ function decide(p, how) {
   }
 }
 async function saveResultDecisions() { CUR.result.reviewed = proposals().every(p => p.done); renderFill(); changed(); await flushSaveWithResult(); renderLaptop(); }
-async function flushSaveWithResult() { clearTimeout(saveTimer); dirty = false; await S.saveItem("note", strip(CUR), CUR.id); $("#saveState").textContent = "Saved " + new Date().toTimeString().slice(0, 5); }
+async function flushSaveWithResult() { clearTimeout(saveTimer); dirty = false; await S.saveItem("note", strip(CUR), CUR.id); $("#saveState").textContent = "Saved " + new Date().toTimeString().slice(0, 5); clearTimeout(renderSaveCount.t); renderSaveCount.t = setTimeout(renderSaveCount, 1500); }
 $("#props").addEventListener("click", async e => { const b = e.target.closest("button[data-k]"); if (!b) return; const key = b.closest("[data-key]").dataset.key; const p = proposals().find(x => x.key === key); if (!p) return; decide(p, b.dataset.k); await saveResultDecisions(); });
 $("#btnAcceptAll").addEventListener("click", async () => { proposals().filter(p => !p.done && p.verified).forEach(p => decide(p, "acc")); await saveResultDecisions(); });
 $("#btnDismissAll").addEventListener("click", async () => { if (!confirm("Dismiss every suggestion not yet accepted?")) return; proposals().filter(p => !p.done).forEach(p => decide(p, "dis")); await saveResultDecisions(); });
@@ -489,7 +692,7 @@ $("#btnTestSave").addEventListener("click", async () => {
   $("#testMsg").innerHTML = ok ? '<p class="mute">If you could save it into OneDrive > Restorative Scribe, saving works. Check it appears on the laptop. Then try test 2.</p>' : '<p class="mute">Cancelled.</p>';
 });
 $("#btnTestOpen").addEventListener("click", () => pick("test", ".txt,text/plain"));
-$("#btnTplImport").addEventListener("click", () => pick("tpl", ".txt,.json,text/plain,application/json"));
+$("#btnTplImport").addEventListener("click", () => pick("tpl", ".txt,.json,.html,text/plain,application/json,text/html"));
 $("#btnTplClear").addEventListener("click", async () => { if (!confirm(TEMPLATES.length ? "Remove imported templates and use the built-in set?" : "Remove all templates from this iPad? Notes keep their wording.")) return; for (const t of IMPORTED) await S.del("tpl", t.name); localStorage.removeItem("rn-tpl-version"); localStorage.removeItem("rn-tpl-manifest"); await loadImported(); renderTplList(); renderSettings(); });
 $("#btnErase").addEventListener("click", async () => {
   if (!confirm("Erase every patient, note and recording on this iPad? This cannot be undone.")) return;
@@ -542,3 +745,27 @@ $("#btnUpdate").addEventListener("click", async () => {
   window.__RN_TEST = { E, S, A, Y, get CUR() { return CUR; }, get DOC() { return DOC; }, handleFiles, proposals, letterFromNote, TEMPLATES };
   showLock();
 })();
+$("#finCancel").addEventListener("click", () => $("#finDlg").close());
+
+/* ================= new patient: Letter Builder in a frame ================= */
+// The frame is served by the service worker from the copy imported from OneDrive. Its state is kept in
+// the note's encrypted record (note.state.lb); its own notes and referrer letter feed Note text / Letter.
+let NPR = null;
+function npOut() { try { return NPR ? NPR.outputs() : { notes: CUR && CUR.noteText || "", gdp: null }; } catch (e) { return { notes: CUR && CUR.noteText || "", gdp: null }; } }
+function npClose() { NPR = null; const f = $("#npFrame"); if (f && f.getAttribute("src")) f.removeAttribute("src"); if (f) f.onload = null; }
+function openNP(n) {
+  npClose(); if (!LB) { $("#npWrap").querySelector("p").textContent = "The Letter Builder is not on this iPad. Tap Get results and pick Restorative Scribe > templates > new-patient > Restorative Letter Builder.html."; return; }
+  const f = $("#npFrame");
+  f.onload = () => {
+    let R = null; try { R = f.contentWindow.__RLB; } catch (_) { }
+    if (!R || !CUR || CUR.id !== n.id) return;
+    try {
+      if (n.state && n.state.lb) R.setState(n.state.lb);
+      else R.start(n.np, { ptName: n.pt.name || "", date: n.apptDate || todayISO(), referrer: (n.ref || {}).name || "", practice: (n.ref || {}).practice || "" });
+    } catch (e) { toast("Letter Builder could not start: " + e.message, 6000); return; }
+    NPR = R;
+    R.onChange = () => { if (!CUR || CUR.id !== n.id) return; CUR.state = { lb: R.getState() }; if (!CUR.noteHand) CUR.noteText = npOut().notes || ""; changed(); };
+    if (!(n.state && n.state.lb)) R.onChange();
+  };
+  f.src = "lb/frame.html?v=" + LB.sha.slice(0, 12);
+}

@@ -1,5 +1,15 @@
 Restorative Notes – what's new
 
+1.1.0 (15 December 2026)
+- Go through them: a step-by-step walk through every gap and choice still open, one at a time (Back, Skip for now, Leave this line out, Next).
+- Copy note: if items are still open you can go through them, or copy without them. Lines with open items are left out (and listed first), so no [INS ...] text is copied. Letters never contain open gaps.
+- Linked fields: a site or tooth typed once (for example in the reason for attendance) fills the same field further down, such as the impression copings or the flap region. Anything you type yourself in those fields is never overwritten.
+- Save to OneDrive (top of every screen): one save for every note changed since it was last saved, with recordings, plus an encrypted backup. Get results opens the file picker for results, templates and the Letter Builder.
+- Patient look-up: typing part of a name or hospital number suggests patients already on this iPad, with their last visit and site; tap to fill their details.
+- Record button at the top of every note, with time, Pause and Stop.
+- New patient assessments: your Letter Builder, loaded from OneDrive (templates/new-patient), runs inside the app; its notes and referrer letter feed Note text and Letter. It is not part of the public website.
+- New look, light and dark mode; fixed the update banner showing when there was no update.
+
 1.0.0 (15 December 2026) – first test version
 - Fill-in form for every treatment template: tap options, type or dictate gaps, include or leave out optional parts.
 - Tap any line of template wording in the preview to change it or leave it out. Extra lines for anything else.

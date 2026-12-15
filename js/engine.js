@@ -78,26 +78,28 @@ export function restoreDoc(tplText, saved) {
 export function docState(d) { return { st: d.st, extras: d.extras, xSeq: d.xSeq }; }
 
 export function findNode(d, id) { let f = null; walk(d.nodes, n => { if (n.id === id) f = n; }); return f; }
-export function nodeResolved(d, n) { const s = d.st[n.id]; return s && s.val !== null && s.val !== ""; }
+export function nodeResolved(d, n) { const s = d.st[n.id]; return s && s.val !== null && s.val !== "" && s.val !== undefined; }
 function emptyGapInside(d, n) { let e = false; walk(n.kids || [], k => { if (k.t === "gap" && !nodeResolved(d, k)) e = true; }); return e; }
 
-function renderText(d, nodes, html, fin) {
+function renderText(d, nodes, html, fin, tidy) {
   let o = "";
   nodes.forEach(n => {
     if (n.t === "text") { o += html ? esc(n.v) : n.v; return; }
-    const s = d.st[n.id]; const cls = s.src === "ai" ? "s-ai" : s.src === "man" ? "s-man" : "s-gap";
+    const s = d.st[n.id]; const cls = s.src === "ai" ? "s-ai" : s.src === "man" ? "s-man" : s.src === "link" ? "s-man s-link" : "s-gap";
     if (n.t === "line") {
       if (s.val === false) { o += "\u0000"; return; }
       if (typeof s.val === "string") { o += html ? '<span class="' + cls + '" data-lid="' + n.id + '" title="Template said: ' + esc(n.text.trim()) + '">' + esc(s.val) + "</span>" : s.val; return; }
       o += html ? '<span class="tl" data-lid="' + n.id + '">' + esc(n.text) + "</span>" : n.text; return;
     }
     if (n.t === "gap" || n.t === "choice") {
+      // val false = "leave this line out"; tidy = drop lines whose gaps were never filled
+      if (s.val === false || (tidy && !nodeResolved(d, n))) { o += "\u0001"; return; }
       if (nodeResolved(d, n)) o += html ? '<span class="' + cls + '" data-sid="' + n.id + '">' + esc(s.val) + "</span>" : s.val;
       else o += html ? '<span class="s-gap" data-sid="' + n.id + '">' + esc(n.raw) + "</span>" : n.raw;
       return;
     }
-    if (s.val === false || (fin && s.val === null && emptyGapInside(d, n))) { o += "\u0000"; return; }
-    const inner = renderText(d, n.kids, html, fin);
+    if (s.val === false || (fin && s.val === null && emptyGapInside(d, n)) || (tidy && s.val === null)) { o += "\u0000"; return; }
+    const inner = renderText(d, n.kids, html, fin, tidy);
     if (s.val === true) o += inner;
     else o += html ? '<span class="s-gap" data-sid="' + n.id + '">[</span>' + inner + '<span class="s-gap" data-sid="' + n.id + '">]</span>' : "[" + inner + "]";
   });
@@ -130,11 +132,21 @@ function insertExtras(d, lines, html) {
 }
 
 // fin = true leaves out optional blocks that were never decided and still contain empty gaps.
-export function finalText(d, html, fin) {
-  let t = renderText(d, d.nodes, html, fin);
+// tidy = true (for copying): lines that still hold an unfilled gap or choice are left out, as are
+// undecided optional blocks, so no [INS ...] text reaches the record. leftOut() lists those lines.
+export function finalText(d, html, fin, tidy) {
+  let t = renderText(d, d.nodes, html, fin, tidy);
+  t = t.split("\n").filter(l => l.indexOf("\u0001") < 0).join("\n");
   t = t.split("\n").filter(l => !(l.indexOf("\u0000") >= 0 && l.replace(/\u0000/g, "").replace(/<[^>]+>/g, "").trim() === "")).join("\n").replace(/\u0000/g, "");
   t = insertExtras(d, t.split("\n"), html).join("\n");
   return t.replace(/\n{3,}/g, "\n\n");
+}
+
+// Lines of the form-following note that tidy mode would leave out because of an open gap or choice.
+export function leftOut(d) {
+  const a = finalText(d, false, true, false).split("\n").map(l => l.trim()).filter(Boolean);
+  const b = new Set(finalText(d, false, true, true).split("\n").map(l => l.trim()));
+  return a.filter(l => !b.has(l) && /\[/.test(l));
 }
 
 export function unresolved(d) {
@@ -157,6 +169,46 @@ export function includeParents(d, id) {
       if (n.kids) w(n.kids, chain.concat([n]));
     });
   })(d.nodes, []);
+}
+
+// ---- linked fields: a site (or tooth, material) typed once fills the same field elsewhere ----
+// Only gaps whose label is one of LINK_WORDS take part, so "[INS time]" or a bare "[INS]" never link.
+// A compound label such as "site, system" takes part through its first word (shown as two boxes).
+// A bare gap followed by " region" ("FTMPF [INS] region") follows the template's first site/tooth field.
+export const LINK_WORDS = ["site", "sites", "tooth", "teeth", "material"];
+const SITE_WORDS = ["site", "sites", "tooth", "teeth"];
+export function linkInfo(d, n) {
+  if (!n || n.t !== "gap") return null;
+  const lab = n.label.trim().toLowerCase();
+  if (LINK_WORDS.includes(lab)) return { key: lab, compound: false };
+  const m = lab.match(/^(site|sites|tooth|teeth),\s*(.+)$/); if (m) return { key: m[1], compound: true, full: lab, rest: m[2] };
+  if (lab === "value" || lab === "") { const after = nextText(d, n.id); if (/^\s+region\b/.test(after)) return { key: "@region", compound: false }; }
+  return null;
+}
+function nextText(d, id) {
+  let hit = false, out = null;
+  (function w(nodes) { nodes.forEach(n => { if (out !== null) return; if (hit) { out = n.t === "text" ? n.v : n.t === "line" ? n.text : ""; return; } if (n.id === id) { hit = true; return; } if (n.kids) w(n.kids); }); })(d.nodes);
+  return out || "";
+}
+function regionKey(d) { let k = null; walk(d.nodes, n => { if (k) return; const li = linkInfo(d, n); if (li && SITE_WORDS.includes(li.key)) k = li.key; }); return k; }
+// The value a gap gives its link group (the site part of a compound gap).
+export function linkValue(d, n) { const s = d.st[n.id], li = linkInfo(d, n); if (!li || typeof s.val !== "string") return null; if (li.compound) return (s.p && s.p[0]) || null; return s.val; }
+// Copy the value of gap `id` to the other gaps in its group that are empty or were filled by a link
+// (src "link"). Anything typed or chosen by hand (src "man") or proposed by the laptop is left alone.
+export function propagateLinks(d, id) {
+  const src = findNode(d, id), li = linkInfo(d, src); if (!li) return [];
+  let key = li.key === "@region" ? regionKey(d) : li.key; if (!key) return [];
+  const v = linkValue(d, src); if (v === null || !String(v).trim()) return [];
+  const changed = [];
+  walk(d.nodes, n => {
+    if (n.id === id || n.t !== "gap") return; const lj = linkInfo(d, n); if (!lj) return;
+    const s = d.st[n.id], free = s.val === null || s.val === "" || s.src === "link";
+    if (lj.compound && li.compound && lj.full === li.full) { if (free && d.st[id].val && s.val !== d.st[id].val) { s.val = d.st[id].val; s.p = (d.st[id].p || []).slice(); s.src = "link"; changed.push(n.id); } return; }
+    const k = lj.key === "@region" ? regionKey(d) : lj.key; if (k !== key) return;
+    if (lj.compound) { if (s.val === null || s.src === "link") { s.p = [v, (s.p && s.p[1]) || ""]; if (s.src === "link" || s.p[1]) { s.val = s.p.filter(x => x && x.trim()).join(", "); s.src = "link"; } changed.push(n.id); } return; }
+    if (free && s.val !== v) { s.val = v; s.src = "link"; s.q = ""; changed.push(n.id); }
+  });
+  return changed;
 }
 
 // Slots in display order, each with its depth and whether its parent optional block is switched on.
