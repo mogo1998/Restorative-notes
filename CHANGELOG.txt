@@ -1,5 +1,8 @@
 Restorative Notes – what's new
 
+1.1.2 (15 December 2026)
+- File picker no longer filters by file type: iOS greyed out .zip and backup files.
+
 1.1.1 (15 December 2026)
 - Free consultation (no template): for appointments that fit no template. Headings only, every item open; record as usual, add extra lines, and the laptop can write the note from the recording.
 - Templates from one zip: pick a .zip of the templates folder and treatment templates, proposals and the new patient Letter Builder are all imported in one go.

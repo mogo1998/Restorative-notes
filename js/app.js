@@ -46,7 +46,7 @@ function renderTplList() {
   let h = ""; groups.forEach((ts, g) => {
     h += '<div class="tgroup"><h4>' + esc(g) + '</h4><div class="tgrid">' + ts.sort((a, b) => a.name.localeCompare(b.name)).map(t => '<button class="b" data-tpl="' + esc(t.key) + '">' + esc(t.name) + (t.src === "OneDrive" ? '<span class="src">from OneDrive</span>' : "") + "</button>").join("") + "</div></div>";
   });
-  if (!allTemplates().filter(t => t.key !== FREE.key).length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Easiest: pick the one templates <b>.zip</b> file in Restorative Scribe &gt; templates. It brings treatment, new-proposals and the new patient Letter Builder in one go. Or select <b>manifest.json</b> and the .txt files folder by folder.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ".zip,.txt,.json,.html,application/zip,text/plain,application/json,text/html"); return; }
+  if (!allTemplates().filter(t => t.key !== FREE.key).length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Easiest: pick the one templates <b>.zip</b> file in Restorative Scribe &gt; templates. It brings treatment, new-proposals and the new patient Letter Builder in one go. Or select <b>manifest.json</b> and the .txt files folder by folder.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ""); return; }
   $("#tplList").innerHTML = h || '<p class="mute">No template matches.</p>';
 }
 $("#tplSearch").addEventListener("input", renderTplList);
@@ -677,7 +677,7 @@ async function makeBackup() {
   if (ok) { SET.lastBackup = Date.now(); saveSet(); renderSettings(); }
 }
 $("#btnBackup").addEventListener("click", makeBackup);
-$("#btnRestore").addEventListener("click", () => pick("backup", ".rsbackup,application/octet-stream"));
+$("#btnRestore").addEventListener("click", () => pick("backup", ""));
 async function restoreBackup(f) {
   const j = JSON.parse(await f.text()); if (j.format !== "ipad-notes-backup-v1") throw new Error("Not a backup file");
   let key = null; const same = S.keyInfo() && j.keyinfo.salt === S.keyInfo().salt;
@@ -709,7 +709,7 @@ $("#btnTestSave").addEventListener("click", async () => {
   $("#testMsg").innerHTML = ok ? '<p class="mute">If you could save it into OneDrive > Restorative Scribe, saving works. Check it appears on the laptop. Then try test 2.</p>' : '<p class="mute">Cancelled.</p>';
 });
 $("#btnTestOpen").addEventListener("click", () => pick("test", ".txt,text/plain"));
-$("#btnTplImport").addEventListener("click", () => pick("tpl", ".zip,.txt,.json,.html,application/zip,text/plain,application/json,text/html"));
+$("#btnTplImport").addEventListener("click", () => pick("tpl", ""));
 $("#btnTplClear").addEventListener("click", async () => { if (!confirm(TEMPLATES.length ? "Remove imported templates and use the built-in set?" : "Remove all templates from this iPad? Notes keep their wording.")) return; for (const t of IMPORTED) await S.del("tpl", t.name); localStorage.removeItem("rn-tpl-version"); localStorage.removeItem("rn-tpl-manifest"); await loadImported(); renderTplList(); renderSettings(); });
 $("#btnErase").addEventListener("click", async () => {
   if (!confirm("Erase every patient, note and recording on this iPad? This cannot be undone.")) return;
