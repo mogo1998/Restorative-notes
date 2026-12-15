@@ -40,3 +40,26 @@ export function readZip(buf) { // stored entries only
   }
   return out;
 }
+
+// Reader for zips made by Windows, macOS or the iPad Files app (stored or deflated entries).
+// Limits keep a bad file from filling memory. Returns [{name, data}] for files only.
+export async function readZipAny(buf, maxEntries = 500, maxBytes = 50 * 1024 * 1024) {
+  const u = new Uint8Array(buf), v = new DataView(u.buffer, u.byteOffset, u.byteLength); const td = new TextDecoder(); const out = [];
+  let p = u.length - 22; while (p >= 0 && v.getUint32(p, true) !== 0x06054b50) p--; if (p < 0) throw new Error("Not a zip file");
+  const n = v.getUint16(p + 10, true); let c = v.getUint32(p + 16, true); if (n > maxEntries) throw new Error("Zip has too many files");
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    if (v.getUint32(c, true) !== 0x02014b50) throw new Error("Damaged zip file");
+    const method = v.getUint16(c + 10, true), csize = v.getUint32(c + 20, true), size = v.getUint32(c + 24, true), nl = v.getUint16(c + 28, true), xl = v.getUint16(c + 30, true), cl = v.getUint16(c + 32, true), lo = v.getUint32(c + 42, true);
+    const name = td.decode(u.subarray(c + 46, c + 46 + nl)); c += 46 + nl + xl + cl;
+    if (name.endsWith("/") || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+    total += size; if (total > maxBytes) throw new Error("Zip is too large");
+    const lnl = v.getUint16(lo + 26, true), lxl = v.getUint16(lo + 28, true); const st = lo + 30 + lnl + lxl; const raw = u.slice(st, st + csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) { const ds = new DecompressionStream("deflate-raw"); data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(ds)).arrayBuffer()); }
+    else throw new Error("Unsupported compression in " + name);
+    out.push({ name, data });
+  }
+  return out;
+}

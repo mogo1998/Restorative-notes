@@ -2,7 +2,7 @@ import * as E from "./engine.js";
 import * as S from "./store.js";
 import * as A from "./audio.js";
 import * as Y from "./sync.js";
-import { readZip } from "./zip.js";
+import { readZip, readZipAny } from "./zip.js";
 import { LB_KEY, NP_NAMES, lbRow } from "./lb.js";
 import { TEMPLATES, TPL_VERSION } from "./templates.js";
 import { APP_VERSION } from "./version.js";
@@ -27,10 +27,15 @@ $("#seg").addEventListener("click", e => { const b = e.target.closest("button[da
 
 /* ================= templates ================= */
 let IMPORTED = [], LB = null;
+// For appointments that fit no template: headings only, every item open (nothing pre-written or guessed).
+// Lines left open are dropped when copying; extra lines and the recording carry the rest. The laptop
+// writes the note from the recording under the same headings (key prefix "Free:").
+const FREE = { key: "Free:Consultation", group: "No template", name: "Free consultation (no template)", text: "RFA: [INS reason for attendance]\n\nPCO: [INS]\n\nMH: [No change / INS]\n\nO/E: [INS findings]\n\nDiscussed with patient: [INS options, risks, benefits, patient's views and decision]\n\nTreatment today: [Nil / INS]\n\nNV: [INS]" };
 async function loadImported() { let all = []; try { all = await S.getAll("tpl"); } catch (_) { } IMPORTED = all.filter(t => t.kind !== "lb"); LB = all.find(t => t.kind === "lb") || null; }
 function allTemplates() {
   const map = new Map(); TEMPLATES.forEach(t => map.set(t.key, Object.assign({ src: "built-in" }, t)));
   IMPORTED.forEach(t => map.set(t.key, { key: t.key, group: t.group, name: t.title, text: t.text, src: "OneDrive" }));
+  map.set(FREE.key, Object.assign({ src: "built-in" }, FREE));
   if (LB) LB.presets.forEach(k => map.set("np:" + k, { key: "np:" + k, group: "New patient (Letter Builder)", name: "New patient – " + (NP_NAMES[k] || k), text: "", src: "OneDrive", np: k }));
   return [...map.values()];
 }
@@ -41,7 +46,7 @@ function renderTplList() {
   let h = ""; groups.forEach((ts, g) => {
     h += '<div class="tgroup"><h4>' + esc(g) + '</h4><div class="tgrid">' + ts.sort((a, b) => a.name.localeCompare(b.name)).map(t => '<button class="b" data-tpl="' + esc(t.key) + '">' + esc(t.name) + (t.src === "OneDrive" ? '<span class="src">from OneDrive</span>' : "") + "</button>").join("") + "</div></div>";
   });
-  if (!allTemplates().length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Open the <b>treatment</b> folder, select <b>manifest.json</b> (one level up, if shown) and all the .txt files. Then do the same for <b>new-proposals</b>.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ".txt,.json,.html,text/plain,application/json,text/html"); return; }
+  if (!allTemplates().filter(t => t.key !== FREE.key).length) { $("#tplList").innerHTML = '<p>No templates on this iPad yet. They come from your OneDrive: Restorative Scribe &gt; templates.</p><button class="b p" id="btnTplFirst">Get templates from OneDrive</button><p class="mute small">Easiest: pick the one templates <b>.zip</b> file in Restorative Scribe &gt; templates. It brings treatment, new-proposals and the new patient Letter Builder in one go. Or select <b>manifest.json</b> and the .txt files folder by folder.</p>'; $("#btnTplFirst").onclick = () => pick("tpl", ".zip,.txt,.json,.html,application/zip,text/plain,application/json,text/html"); return; }
   $("#tplList").innerHTML = h || '<p class="mute">No template matches.</p>';
 }
 $("#tplSearch").addEventListener("input", renderTplList);
@@ -540,6 +545,17 @@ $("#filePick").addEventListener("change", async e => {
 async function readMaybeEnc(f) { const u = new Uint8Array(await f.arrayBuffer()); return f.name.endsWith(".enc") ? new Uint8Array(await S.decFile(u)) : u; }
 async function handleFiles(files, mode) {
   const td = new TextDecoder(); let res = 0, tpl = 0, other = [];
+  // A zip (for example the whole templates folder) is opened and its files handled as if picked one by one.
+  // Each keeps its folder (treatment / new-proposals / new-patient) so it is filed correctly.
+  const flat = [];
+  for (const f of files) {
+    if (!/\.zip$/i.test(f.name)) { flat.push(f); continue; }
+    for (const e of await readZipAny(await f.arrayBuffer())) {
+      const base = e.name.split("/").pop(); if (!/\.(txt|html?|json)$/i.test(base)) continue;
+      const g = new File([e.data], base, { lastModified: f.lastModified }); g.zipPath = e.name; flat.push(g);
+    }
+  }
+  files = flat;
   const manifestF = files.find(f => f.name === "manifest.json"); let manifest = null;
   if (manifestF) { try { manifest = JSON.parse(await manifestF.text()); localStorage.setItem("rn-tpl-manifest", JSON.stringify(manifest)); } catch (_) { } }
   else { try { manifest = JSON.parse(localStorage.getItem("rn-tpl-manifest") || "null"); } catch (_) { } }
@@ -559,7 +575,8 @@ async function handleFiles(files, mode) {
 async function importTemplate(f, manifest) {
   const u = new Uint8Array(await f.arrayBuffer()); const text = new TextDecoder().decode(u).replace(/\r\n/g, "\n").replace(/^﻿/, "").replace(/\n+$/, "");
   const name = f.name.replace(/\.txt$/i, ""); let path = "treatment/" + f.name;
-  if (manifest && manifest.files) { const k = Object.keys(manifest.files).find(p => p.split("/").pop() === f.name); if (k) path = k; }
+  if (f.zipPath && /(^|\/)new-proposals\//.test(f.zipPath)) path = "new-proposals/" + f.name;
+  else if (manifest && manifest.files) { const k = Object.keys(manifest.files).find(p => p.split("/").pop() === f.name); if (k) path = k; }
   const pro = /^new-proposals\//.test(path);
   await S.put("tpl", { name: path, path, key: (pro ? "Pro:" : "Tre:") + name, title: name, group: pro ? "Proposed new templates (drafts)" : "Treatment templates", text, lmd: new Date(f.lastModified || Date.now()).toISOString(), sha: "" });
 }
@@ -692,7 +709,7 @@ $("#btnTestSave").addEventListener("click", async () => {
   $("#testMsg").innerHTML = ok ? '<p class="mute">If you could save it into OneDrive > Restorative Scribe, saving works. Check it appears on the laptop. Then try test 2.</p>' : '<p class="mute">Cancelled.</p>';
 });
 $("#btnTestOpen").addEventListener("click", () => pick("test", ".txt,text/plain"));
-$("#btnTplImport").addEventListener("click", () => pick("tpl", ".txt,.json,.html,text/plain,application/json,text/html"));
+$("#btnTplImport").addEventListener("click", () => pick("tpl", ".zip,.txt,.json,.html,application/zip,text/plain,application/json,text/html"));
 $("#btnTplClear").addEventListener("click", async () => { if (!confirm(TEMPLATES.length ? "Remove imported templates and use the built-in set?" : "Remove all templates from this iPad? Notes keep their wording.")) return; for (const t of IMPORTED) await S.del("tpl", t.name); localStorage.removeItem("rn-tpl-version"); localStorage.removeItem("rn-tpl-manifest"); await loadImported(); renderTplList(); renderSettings(); });
 $("#btnErase").addEventListener("click", async () => {
   if (!confirm("Erase every patient, note and recording on this iPad? This cannot be undone.")) return;

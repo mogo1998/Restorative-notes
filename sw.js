@@ -1,6 +1,6 @@
 // Offline copy and update path. A new version is installed in the background and only
 // switches over when you tap "Update now", so nothing changes in the middle of a note.
-const VERSION = "1.1.0";
+const VERSION = "1.1.1";
 const CACHE = "rn-app-" + VERSION;
 const FILES = ["./", "CHANGELOG.txt", "app.css", "fonts/OFL-LICENSE.txt", "fonts/SourceSans3-Bold.ttf", "fonts/SourceSans3-Regular.ttf", "fonts/SourceSans3-SemiBold.ttf", "fonts/SourceSerif4-SemiBold.ttf", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "index.html", "js/app.js", "js/audio.js", "js/engine.js", "js/lb.js", "js/store.js", "js/sync.js", "js/templates.js", "js/version.js", "js/zip.js", "manifest.webmanifest", "vendor/LICENSE-msal.txt", "vendor/msal-browser.min.js"];
 self.addEventListener("install", e => {

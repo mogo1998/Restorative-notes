@@ -1,5 +1,9 @@
 Restorative Notes – what's new
 
+1.1.1 (15 December 2026)
+- Free consultation (no template): for appointments that fit no template. Headings only, every item open; record as usual, add extra lines, and the laptop can write the note from the recording.
+- Templates from one zip: pick a .zip of the templates folder and treatment templates, proposals and the new patient Letter Builder are all imported in one go.
+
 1.1.0 (15 December 2026)
 - Go through them: a step-by-step walk through every gap and choice still open, one at a time (Back, Skip for now, Leave this line out, Next).
 - Copy note: if items are still open you can go through them, or copy without them. Lines with open items are left out (and listed first), so no [INS ...] text is copied. Letters never contain open gaps.
